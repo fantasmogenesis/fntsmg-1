@@ -214,6 +214,7 @@ typedef struct fg_box {
     fbx_ov_t ov;
     char names[4][16];
     uint32_t names_until, big_until, msg_until;
+    uint32_t info_since;                    /* desde cuándo se ve la franja de INFO (los primeros 5 s, con palabras) */
     char msg[28];
     uint32_t now;                           /* ms */
     uint8_t dirty, save_slot_req, load_slot_req;

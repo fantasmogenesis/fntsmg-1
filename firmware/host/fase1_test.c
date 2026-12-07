@@ -105,9 +105,9 @@ int main(void)
     tap(FB_SEQ); run(20);
     ok(B.seqmode && B.page == PG_EDIT, "SEQ: las blancas son pasos");
     tap(FB_SEQ); run(20);
-    ok(B.page == PG_PASO, "SEQ otra vez: la página PASO");
+    ok(B.page == PG_SCL && B.pn == 2, "SEQ otra vez: SCL pág. 3 (lo de cada paso)");
     white(3, 1); fg_box_enc(&B, FE_K2, -20); run(20); white(3, 0);
-    ok(B.Q.pat[B.s.cur].tr[4].st[3].p < 100, "PASO: sostener un paso y girar cambia su probabilidad");
+    ok(B.Q.pat[B.s.cur].tr[4].st[3].p < 100, "SCL pág. 3: sostener un paso y girar cambia su probabilidad");
     tap(FB_SEQ); run(20);
     ok(B.page == PG_EDIT, "SEQ una tercera vez: de regreso a EDIT");
     /* HOME */
@@ -165,10 +165,10 @@ int main(void)
     ok(!memcmp(&B.Q.pat[B.s.cur].tr[7], tr, sizeof *tr), "COPIAR + pista, PEGAR + otra pista");
     /* FX: tocarlo abre su página (al soltarlo); sostenerlo + blanca = el efecto mientras se sostiene la blanca;
      * soltar FX antes que la blanca lo deja puesto; FX + esa blanca lo quita */
-    tap(FB_SEQ); if (B.page == PG_PASO) tap(FB_SEQ);
+    tap(FB_SEQ); if (B.page == PG_SCL && B.pn == 2) tap(FB_SEQ);
     tap(FB_FX); run(20);
     ok(B.page == PG_FX && B.seqmode, "FX abre su página y las blancas siguen siendo pasos");
-    tap(FB_SEQ); if (B.page == PG_PASO) tap(FB_SEQ);
+    tap(FB_SEQ); if (B.page == PG_SCL && B.pn == 2) tap(FB_SEQ);
     unsigned pg0 = B.page; uint16_t st0 = 0; for (unsigned i = 0; i < 16; i++) st0 |= (uint16_t)((B.Q.pat[B.s.cur].tr[B.sel].st[i].v != 0) << i);
     btn(FB_FX, 1); white(1, 1); run(50);
     ok((B.perf >> 1) & 1u, "FX sostenido + blanca: suena");
@@ -210,7 +210,7 @@ int main(void)
     ok(B.Q.pat[B.s.cur].tr[B.sel].st[6].au[0] == FG_NONE && B.rec == rec, "REC 1 s: borra la automatización (y no prende REC)");
     tap(FB_REC); ok(B.rec != rec, "REC tocado: prende o apaga"); tap(FB_REC);
     /* REC abre TOCAR; apagar REC no lo cierra; solo SEQ regresa a pasos */
-    tap(FB_SEQ); if (B.page == PG_PASO) tap(FB_SEQ);
+    tap(FB_SEQ); if (B.page == PG_SCL && B.pn == 2) tap(FB_SEQ);
     B.rec = 0; tap(FB_REC);
     ok(B.rec && !B.seqmode && B.page == PG_EDIT, "REC: entra a TOCAR (las blancas son notas)");
     tap(FB_REC);
@@ -259,7 +259,7 @@ int main(void)
       fg_box_unpack(&B, buf, n); ok(B.proj_slot == 8 && B.pdirty == 1, "el autoguardado recuerda la ranura y si hay cambios"); }
     /* lock de mezcla: sostener un paso, tocar ENV sin soltarlo y girar */
     {
-        if (B.page == PG_PASO) tap(FB_SEQ);
+        if (B.page == PG_SCL && B.pn == 2) tap(FB_SEQ);
         if (!B.seqmode) tap(FB_SEQ);
         fg_track_t *tr = &B.Q.pat[B.s.cur].tr[B.sel];
         tr->st[4].lk[8] = FG_NONE; uint8_t vol = B.s.mix[B.sel][0], v4 = tr->st[4].v;

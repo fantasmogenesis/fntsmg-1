@@ -654,6 +654,7 @@ static void show_ov(fg_box_t *b, const char *label, const char *value, int bar)
     b->names_until = 0; b->big_until = 0;
 }
 static void show_big(fg_box_t *b) { b->big_until = ov_end(b, 2); b->ov.until = 0; b->names_until = 0; }
+static void tira(fg_box_t *b, const char *s) { scpy(b->msg, s, sizeof b->msg); b->msg_until = ov_end(b, 2); }   /* una línea arriba, sin tapar el visual */
 static void kit_take(const fbx_song_t *s, fbx_kit_t *k);
 static void mark(fg_box_t *b)
 {
@@ -875,7 +876,11 @@ static void kit_inherit(fg_box_t *b, unsigned p)
     if (p >= FBX_NP || p == b->s.cur || ((b->kit_own >> p) & 1u) || pat_used(b, p)) return;
     kit_take(&b->s, &b->kit[p]);
 }
-static void queue_pat(fg_box_t *b, unsigned p) { kit_inherit(b, p); post(b, M_QUEUE, 0, 0, 0, (int32_t)p); }
+static void queue_pat(fg_box_t *b, unsigned p)
+{
+    kit_inherit(b, p); post(b, M_QUEUE, 0, 0, 0, (int32_t)p);
+    if (b->playing && p != b->s.cur) { char s[28]; scpy(s, "PATRÓN ", sizeof s); if (p < 9) scat(s, "0", sizeof s); cati(s, (int)p + 1, sizeof s); scat(s, " EN COLA", sizeof s); tira(b, s); }
+}
 
 static const uint8_t MIX0[8][4] = {{105, 64, 0, 0}, {95, 64, 0, 20}, {80, 82, 0, 0}, {85, 44, 40, 0},
                                    {95, 64, 0, 0}, {80, 40, 50, 30}, {82, 64, 10, 60}, {85, 90, 0, 10}};
@@ -965,6 +970,7 @@ static int locks_ok(const fg_box_t *b) { return steps_ok(b) || (b->seqmode && b-
 
 static int tget(fg_box_t *b, const tgt_t *g);
 static void hold_release(fg_box_t *b, unsigned t);
+static int paso_pg(const fg_box_t *b) { return b->page == PG_PASO || (b->page == PG_SCL && b->pn == 2u); }   /* CONDICIÓN, % AZAR, REDOBLE, DESFASE */
 static int target(fg_box_t *b, unsigned k, tgt_t *g)
 {
     unsigned t = b->sel;
@@ -972,7 +978,7 @@ static int target(fg_box_t *b, unsigned k, tgt_t *g)
     unsigned nhs = 0;
     if (locks_ok(b)) nhs = held_steps(b, hs);
     g->step8 = 256; g->min = 0; g->max = 127;
-    if (b->page == PG_PASO) {                            /* SEQ otra vez: lo de los pasos que se sostienen */
+    if (paso_pg(b)) {                                    /* SCL pág. 3 (y SEQ otra vez): lo de los pasos que se sostienen */
         static const char *const L[4] = {"CONDICIÓN", "% AZAR", "REDOBLE", "DESFASE"};
         static const int16_t MI[4] = {0, 0, 1, -8}, MA[4] = {11, 100, 4, 7};
         static const uint16_t ST[4] = {128, 256, 96, 128};
@@ -1175,7 +1181,7 @@ static void tset(fg_box_t *b, const tgt_t *g, int v)
         else { if (g->idx == 1) b->s.reloj = (uint8_t)v; else b->s.mnotes = (uint8_t)v; send_midi_cfg(b); }
         break;
     case TK_GLO3:                                        /* (del aparato, no del proyecto) */
-        if (g->idx == 0) b->avisos = (uint8_t)v; else if (g->idx == 1) b->ubic = (uint8_t)v;
+        if (g->idx == 0) b->avisos = (uint8_t)v; else if (g->idx == 1) { b->ubic = (uint8_t)v; b->info_since = 0; }
         else { if (g->idx == 2) b->mch = (uint8_t)v; else b->msrc = (uint8_t)v; send_midi_dev(b); }
         dev_dirty = 1;
         return;
@@ -1326,7 +1332,7 @@ static void turn(fg_box_t *b, unsigned k, int d)
     tgt_t g;
     { unsigned a = b->kmov[k] + (unsigned)(d < 0 ? -d : d) * 48u; b->kmov[k] = (uint16_t)(a > 256u ? 256u : a); }   /* el visual siente el giro */
     if (!target(b, k, &g)) {
-        if (b->page == PG_PASO) show_ov(b, g.label, "SOSTÉN UN PASO", 0);
+        if (paso_pg(b)) show_ov(b, g.label, "SOSTÉN UN PASO", 0);
         else if (b->page == PG_ARP) show_ov(b, TN[b->sel], "SOLO SINTES", 0);
         else show_ov(b, "LIBRE", "–", 0);
         return;
@@ -1886,7 +1892,7 @@ static void undo_step(fg_box_t *b, int redo)
 /* ---- botones ----
  * Un toque abre la página del botón encima de lo que haya (ENV también sobre SEQ); otro toque, su segunda página.
  * Mantener 1 s vacía o regresa a como al empezar lo de esa página. HOME + otro botón es su segunda función. */
-static const uint8_t PAGES_N[PG_N] = {2, 2, 2, 2, 2, 3, 1, 2, 1, 1, 1};
+static const uint8_t PAGES_N[PG_N] = {2, 2, 2, 3, 2, 3, 1, 2, 1, 1, 1};   /* (SCL pág. 3: lo de cada paso) */
 static int page_of(unsigned id)
 {
     switch (id) {
@@ -1902,7 +1908,7 @@ static void set_page(fg_box_t *b, unsigned pg)
     b->at_home = 0; b->arm = 0;
     clear_acc(b);
     int any = 0;
-    for (unsigned k = 0; k < 4; k++) { tgt_t g; g.label = 0; int ok = target(b, k, &g); any |= ok || (g.label && pg == PG_PASO); scpy(b->names[k], ok || pg == PG_PASO ? g.label : "–", sizeof b->names[k]); }
+    for (unsigned k = 0; k < 4; k++) { tgt_t g; g.label = 0; int ok = target(b, k, &g); any |= ok || (g.label && paso_pg(b)); scpy(b->names[k], ok || paso_pg(b) ? g.label : "–", sizeof b->names[k]); }
     b->names_until = any ? ov_end(b, 1) : 0; b->ov.until = 0; b->big_until = 0;
 }
 /* HOME: al visual (las perillas, a EDIT); otro toque, los PATRONES */
@@ -2003,10 +2009,11 @@ static int home_combo(fg_box_t *b, unsigned id)
     return 1;
 }
 
+static void perf_tira(fg_box_t *b, unsigned i, const char *what);
 static void touched(fg_box_t *b, int down)             /* cualquier botón o tecla */
 {
     b->intro = 0; b->idle_ms = b->now;
-    if (down && b->avisos >= 2u && !b->arm) { b->ov.until = 0; b->names_until = 0; b->big_until = 0; }   /* FIJOS: se quitan al tocar otra cosa */
+    if (down && b->avisos >= 2u && !b->arm) { b->ov.until = 0; b->names_until = 0; b->big_until = 0; b->msg_until = 0; }   /* FIJOS: se quitan al tocar otra cosa */
 }
 void fg_box_button(fg_box_t *b, unsigned id, int down)
 {
@@ -2021,7 +2028,11 @@ void fg_box_button(fg_box_t *b, unsigned id, int down)
         switch (id) {
         case FB_FX:                                      /* FX se abre al soltarlo, si no se usó para un efecto */
             if (!((b->used_btn | b->long_done) & (1u << FB_FX))) set_page(b, PG_FX);
-            b->latch |= (uint16_t)(b->perf_held & b->perf);  /* soltar FX antes que la blanca: se queda puesto */
+            {
+                uint16_t nl = (uint16_t)(b->perf_held & b->perf & ~b->latch);
+                b->latch |= nl;                          /* soltar FX antes que la blanca: se queda puesto */
+                if (nl) perf_tira(b, (nl >> b->perf_last) & 1u ? b->perf_last : (unsigned)__builtin_ctz(nl), "PUESTO");
+            }
             break;
         case FB_HOME:
             if (b->nhome == 1) {
@@ -2049,7 +2060,7 @@ void fg_box_button(fg_box_t *b, unsigned id, int down)
                 if (b->rec) {                            /* REC abre TOCAR: las blancas son notas hasta que SEQ las regrese a pasos */
                     if (!b->playing) b->cursor = 0;
                     if (b->seqmode) { b->seqmode = 0; b->oct = 0; b->nhw = 0; }
-                    if (keys_page(b) || b->page == PG_PASO) set_page(b, PG_EDIT);
+                    if (keys_page(b) || paso_pg(b)) set_page(b, PG_EDIT);
                     show_ov(b, "REC", "TOCAR", -1);
                 }
             }
@@ -2091,8 +2102,8 @@ void fg_box_button(fg_box_t *b, unsigned id, int down)
         if (b->save_open) { open_view(b, PG_SLOTS); auto_save(b); }
         break;
     case FB_SEQ:                                         /* las blancas son pasos; otro toque, lo de cada paso */
-        if (b->page == PG_PASO) set_page(b, PG_EDIT);
-        else if (b->seqmode && !keys_page(b) && b->page != PG_ARP) set_page(b, PG_PASO);
+        if (paso_pg(b)) set_page(b, PG_EDIT);
+        else if (b->seqmode && !keys_page(b) && b->page != PG_ARP) { b->page = PG_SCL; b->pn = 1; set_page(b, PG_SCL); }   /* SEQ otra vez: SCL pág. 3, donde ahora vive */
         else {
             b->seqmode = 1; b->oct = 0;
             if (keys_page(b) || b->page == PG_ARP) set_page(b, PG_EDIT);
@@ -2179,13 +2190,21 @@ static void copy_pattern(fg_box_t *b, unsigned from, unsigned to)
 
 /* FX sostenido + blanca: el efecto suena mientras se sostiene la blanca; si FX se suelta antes, se queda puesto.
  * FX + una blanca que ya está puesta la quita */
+static void perf_tira(fg_box_t *b, unsigned i, const char *what)   /* «FX · ECO», «ECO · PUESTO», «ECO · QUITADO» (FILL ya tiene su marca) */
+{
+    char s[28];
+    if (i >= 16u || i == FBX_PERF_FILL) return;
+    if (what) { scpy(s, PERF[i].name, sizeof s); scat(s, " · ", sizeof s); scat(s, what, sizeof s); }
+    else { scpy(s, "FX · ", sizeof s); scat(s, PERF[i].name, sizeof s); }
+    tira(b, s);
+}
 static void perf_press(fg_box_t *b, unsigned i)
 {
     uint16_t m = (uint16_t)(1u << i);
     b->used_btn |= 1u << FB_FX; b->used_w |= m;
     b->perf_held |= m; b->perf_last = (uint8_t)i;
-    if (b->latch & m) { b->latch &= (uint16_t)~m; b->perf &= (uint16_t)~m; }
-    else b->perf |= m;
+    if (b->latch & m) { b->latch &= (uint16_t)~m; b->perf &= (uint16_t)~m; perf_tira(b, i, "QUITADO"); }
+    else { b->perf |= m; perf_tira(b, i, 0); }
     send_perf(b);
 }
 static void perf_release(fg_box_t *b, unsigned i)
@@ -2675,7 +2694,7 @@ void fg_box_leds(fg_box_t *b, uint32_t *btn, uint32_t *keys)
                 if (is_synth(t)) on = i % SCALE_N[b->s.scale & 7u] == 0;
                 else on = i == P(b, t)[0] / 8u;          /* percusión: la altura de su TONO */
                 if ((b->wdown >> i) & 1u) on = 1;
-            } else if (b->page == PG_PASO && !b->nhw) {  /* PASO: los pasos que tienen algo de lo suyo */
+            } else if (paso_pg(b) && !b->nhw) {          /* SCL pág. 3: los pasos que tienen algo de lo suyo */
                 const fg_step_t *st = &tr->st[s];
                 on = s < tr->len && (st->c || st->p != 100 || st->r != 1 || st->u);
             } else {                                     /* con FILL, como suena en el fill */

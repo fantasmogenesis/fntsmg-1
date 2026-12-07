@@ -261,7 +261,7 @@ void fg_box_frame(fg_box_t *b)
         else if (b->copy_kind) { scpy(s2, b->copy_kind == 1 ? "PATRÓN " : b->copy_kind == 4 ? "RANURA " : "PASO ", sizeof s2); cati(s2, b->copy_idx + 1, sizeof s2); }
         else scpy(s2, "–", sizeof s2);
         text(s2, 228, 226, 13, 120, C_DIM, 1);
-    } else if (b->page == PG_PASO && nhs) {
+    } else if ((b->page == PG_PASO || (b->page == PG_SCL && b->pn == 2u)) && nhs) {
         const fg_step_t *st = &tr->st[hs[0]];
         band(108);
         scpy(s1, "PASO ", sizeof s1); cati(s1, hs[0] + 1, sizeof s1); scat(s1, "  ·  ", sizeof s1); scat(s1, TN[b->sel], sizeof s1);
@@ -276,6 +276,15 @@ void fg_box_frame(fg_box_t *b)
             int x = 12 + (k % 2) * 116, y = k < 2 ? 172 : 212;
             text(L[k], x, y, 11, 104, C_DIM, 0);
             text(V[k], x, y + 22, 20, 104, C_FG, 0);
+        }
+        if (st->c >= 1 && st->c <= 9) {                   /* CONDICIÓN n:m: en qué vuelta de cada m suena (1:2 = ■□) */
+            static const uint8_t N[10] = {0, 1, 2, 1, 2, 3, 1, 2, 3, 4}, M[10] = {0, 2, 2, 3, 3, 3, 4, 4, 4, 4};
+            int x0 = 12 + text_w(&FG_FONT_L, V[0]) + 10;
+            for (int j = 0; j < M[st->c]; j++) {
+                int x = x0 + j * 14;
+                if (j + 1 == N[st->c]) rect(x, 181, 10, 10, C_FG);
+                else { rect(x, 181, 10, 2, C_DIM); rect(x, 189, 10, 2, C_DIM); rect(x, 181, 2, 10, C_DIM); rect(x + 8, 181, 2, 10, C_DIM); }
+            }
         }
     } else if (now < b->ov.until && slotv) {                /* RANURAS: el aviso arriba, encima del título (las ranuras se siguen viendo) */
         rect(0, 0, 240, 40, C_BG); rect(0, 40, 240, 1, C_LINE);
@@ -341,6 +350,9 @@ void fg_box_frame(fg_box_t *b)
         for (unsigned k = 0; k < nhs && k < 4; k++) { scat(s1, " ", sizeof s1); cati(s1, hs[k] + 1, sizeof s1); }
         if (nhs == 1 && tr->st[hs[0]].v == 2) scat(s1, "  ·  ACENTO", sizeof s1);
         text(s1, 12, 226, 15, 216, C_FG, 0);
+    } else if (now < b->msg_until && u->view == FG_VIEW_MIX) {     /* lo que cambió el sonido (FX, patrón en cola): arriba */
+        rect(0, 0, 240, 40, C_BG); rect(0, 40, 240, 1, C_LINE);
+        text(b->msg, 12, 25, 13, 216, C_FG, 0);
     }
     if (u->view == FG_VIEW_MIX && !heldb(b, BK_MUTE)) {    /* mezcla: cada pista con el código de SILENCIOS (hueso suena, gris apagada, rojo solo) */
         uint8_t want = b->has_pend ? b->pend : b->mute;
@@ -361,13 +373,29 @@ void fg_box_frame(fg_box_t *b)
         if (b->proj_slot) { scat(s1, " · RANURA ", sizeof s1); if (b->proj_slot < 10) scat(s1, "0", sizeof s1); cati(s1, b->proj_slot, sizeof s1); }
         text(s1, 14, 152, 13, 212, C_DIM, 0);
         text("PLAY PARA EMPEZAR", 14, 222, 11, 212, C_DIM, 0);
-    } else if (b->ubic && !chainv && !slotv && u->view == FG_VIEW_VIS) {   /* la franja: patrón · pista · ranura (y la página de pasos) */
+    } else if (now < b->msg_until && !chainv && !slotv && u->view == FG_VIEW_VIS) {   /* en la franja de arriba, sin tapar el visual */
         int x0 = (b->perf >> FBX_PERF_FILL) & 1u ? 64 : 6;
+        fg_tr(b->msg, s1, sizeof s1);
+        rect(x0, 4, text_w(&FG_FONT_S, s1) + 8, 17, C_BG);
+        number_s(s1, x0 + 4, 17, C_FG);
+    } else if (b->ubic && !chainv && !slotv && u->view == FG_VIEW_VIS) {   /* la franja: patrón · pista · ranura (y la página de pasos) */
+        int x0 = (b->perf >> FBX_PERF_FILL) & 1u ? 64 : 6, largo = 0;
+        if (!b->info_since) b->info_since = now | 1u;
+        if (now - b->info_since < 5000u) {                 /* la primera vez, con sus palabras; luego corta */
+            char lg[44];
+            scpy(s1, "PATRÓN ", sizeof s1); if (b->s.cur < 9) scat(s1, "0", sizeof s1); cati(s1, b->s.cur + 1, sizeof s1);
+            scat(s1, " · PISTA ", sizeof s1); cati(s1, b->sel + 1, sizeof s1);
+            if (b->proj_slot) { scat(s1, " · RANURA ", sizeof s1); if (b->proj_slot < 10) scat(s1, "0", sizeof s1); cati(s1, b->proj_slot, sizeof s1); }
+            fg_tr(s1, lg, sizeof lg);
+            if (text_w(&FG_FONT_S, lg) + 8 <= 240 - x0) { scpy(s1, lg, sizeof s1); largo = 1; }
+        }
+        if (!largo) {
         s1[0] = 0; scpy(s1, "P", sizeof s1); if (b->s.cur < 9) scat(s1, "0", sizeof s1); cati(s1, b->s.cur + 1, sizeof s1);
         scat(s1, " · ", sizeof s1); cati(s1, b->sel + 1, sizeof s1);
         scat(s1, " · R", sizeof s1);
         if (b->proj_slot) { if (b->proj_slot < 10) scat(s1, "0", sizeof s1); cati(s1, b->proj_slot, sizeof s1); } else scat(s1, "–", sizeof s1);
         if (b->sp) { scat(s1, " · ", sizeof s1); cati(s1, b->sp * 16 + 1, sizeof s1); scat(s1, "–", sizeof s1); cati(s1, b->sp * 16 + 16, sizeof s1); }
+        }
         rect(x0, 4, text_w(&FG_FONT_S, s1) + 8, 17, C_BG);
         number_s(s1, x0 + 4, 17, C_DIM);
     }
