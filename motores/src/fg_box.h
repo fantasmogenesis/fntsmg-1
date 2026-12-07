@@ -147,6 +147,8 @@ typedef struct fg_box {
     int32_t ck_last;
     volatile int32_t ck_err;                /* el último desfase corregido (muestras; + = íbamos tarde) */
     volatile uint32_t ck_fix, ck_snap;
+    uint8_t ck_filt, ck_src;                /* de dónde se acepta el reloj (FBX_SRC_*; 0 cualquiera) y de dónde viene el que se sigue */
+    uint8_t och;                            /* (audio) canal de salida de la pista 1 (0..8): las demás siguen */
     fbx_arp_t ar[4];
     fgy_eco_t eco;                          /* el eco de cinta de DUB: de la primera pista de sinte que lo use */
     int32_t apos;                           /* el arpegiador: dónde va (ticks Q8) */
@@ -187,7 +189,9 @@ typedef struct fg_box {
     uint8_t proj_slot, pdirty;              /* la ranura del proyecto (+1; 0: ninguna) y si cambió desde que se abrió o guardó */
     uint8_t fl_pend, fl_i, fl_src;          /* guardar, borrar o pegar una ranura tocando: se hace al parar (FBA_*) */
     uint8_t save_open;                      /* SAVE abrió las RANURAS al apretarlo: al soltarlo no regresa */
-    uint8_t avisos, ubic, tip_seen;         /* GLO pág. 3: avisos 0 cortos, 1 largos, 2 fijos; la franja de ubicación; el aviso de los gestos ya salió */
+    uint8_t avisos, ubic, tip_seen;         /* GLO pág. 3: avisos 0 cortos, 1 largos, 2 fijos; la franja de INFO; el aviso de los gestos ya salió */
+    uint8_t mch, msrc;                      /* GLO pág. 3 (del aparato): CANAL 0..8 = la pista 1 en el canal 1..9, FBX_CH_SEL = el canal 16
+                                             * toca la pista elegida; ENTRADA FBX_SRC_* (0 las dos) */
     uint32_t idle_ms, rest_ms;              /* lo último que se tocó; el último golpe de la pantalla de reposo */
     int32_t batt;                           /* la batería (la plataforma: lectura del ADC, 0 = no se sabe) */
     uint32_t batt_ms, batt_low_ms;          /* el último aviso de batería; desde cuándo está baja */
@@ -265,11 +269,16 @@ void fg_box_enc(fg_box_t *b, unsigned role, int steps);
 void fg_box_tick(fg_box_t *b, uint32_t now_ms);
 void fg_box_leds(fg_box_t *b, uint32_t *buttons, uint32_t *keys);
 uint32_t fg_box_leds_half(const fg_box_t *b);   /* botones de página a media luz (los que no están elegidos) */
-/* audio, antes de fg_box_audio: un byte de reloj (F8 FA FB FC) que llegó age muestras antes de este bloque */
-void fg_box_clock(fg_box_t *b, uint8_t byte, uint32_t age);
-/* canal 1..8 = pista 1..8: notas; CC 16–23 las 8 perillas del motor, 7 volumen, 10 paneo, 12 delay, 91 reverb;
- * program change 0..7 = patrón al terminar el que suena */
-void fg_box_midi_in(fg_box_t *b, uint8_t status, uint8_t d1, uint8_t d2);
+/* de dónde llegó un mensaje MIDI (0: no se sabe, pasa siempre) */
+enum { FBX_SRC_ANY = 0, FBX_SRC_USB = 1, FBX_SRC_TRS = 2 };
+#define FBX_CH_SEL 9u                       /* CANAL: el canal 16 toca la pista elegida */
+/* audio, antes de fg_box_audio: un byte de reloj (F8 FA FB FC) que llegó age muestras antes de este bloque, por src.
+ * Con ENTRADA en LAS DOS se sigue la primera fuente que mande reloj; la otra se ignora hasta que la primera calle */
+void fg_box_clock(fg_box_t *b, uint8_t byte, uint32_t age, unsigned src);
+/* canal = pista (desde el CANAL de GLO pág. 3): notas; CC 16–23 las 8 perillas del motor, 7 volumen, 10 paneo,
+ * 12 delay, 91 reverb, 24 filtro, 25 ancho, 26 saturación, 27 sidechain; program change 0..15 = patrón al terminar
+ * el que suena. src: FBX_SRC_* (se ignora lo que no venga de la ENTRADA elegida) */
+void fg_box_midi_in(fg_box_t *b, unsigned src, uint8_t status, uint8_t d1, uint8_t d2);
 int fg_box_midi_out(fg_box_t *b, uint32_t *pkt);
 int fg_box_chain_row(const fg_box_t *b);     /* la fila de la CADENA que suena (−1 si no suena una cadena) */   /* audio: el siguiente paquete USB-MIDI a mandar (1 = hay) */
 /* pantalla: un cuadro, luego las bandas de 16 filas (y0 = 0, 16, …). px: 240×16 RGB565 con los bytes al revés

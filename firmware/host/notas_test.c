@@ -55,17 +55,17 @@ int main(void)
 
     /* 5. muchas a la vez: 16 notas MIDI soltadas en el mismo instante en las 4 pistas */
     B.s.mnotes = 3;
-    for (unsigned t = 4; t < 8; t++) for (unsigned k = 0; k < 5; k++) fg_box_midi_in(&B, (uint8_t)(0x90 | t), (uint8_t)(48 + k * 3), 100);
+    for (unsigned t = 4; t < 8; t++) for (unsigned k = 0; k < 5; k++) fg_box_midi_in(&B, 0, (uint8_t)(0x90 | t), (uint8_t)(48 + k * 3), 100);
     run(200);
-    for (unsigned t = 4; t < 8; t++) for (unsigned k = 0; k < 5; k++) fg_box_midi_in(&B, (uint8_t)(0x80 | t), (uint8_t)(48 + k * 3), 0);
+    for (unsigned t = 4; t < 8; t++) for (unsigned k = 0; k < 5; k++) fg_box_midi_in(&B, 0, (uint8_t)(0x80 | t), (uint8_t)(48 + k * 3), 0);
     run(1500);
     unsigned left = 0; for (unsigned s = 0; s < 4; s++) left += sy_held(s) + (unsigned)ca_held(4 + s);
     printf("20 notas MIDI soltadas juntas: %u sostenidas (0 = bien)\n", left); bad += left != 0;
 
     /* 6. MIDI: nota sin ARP, prendo el ARP, la suelto */
-    fg_box_midi_in(&B, 0x94, 60, 100); run(200);
+    fg_box_midi_in(&B, 0, 0x94, 60, 100); run(200);
     arp(1);
-    fg_box_midi_in(&B, 0x84, 60, 0); run(1500);
+    fg_box_midi_in(&B, 0, 0x84, 60, 0); run(1500);
     printf("MIDI, ARP prendido con la nota abajo, soltada: %u sostenidas (0 = bien)\n", sy_held(0)); bad += sy_held(0) != 0;
     arp(0);
 

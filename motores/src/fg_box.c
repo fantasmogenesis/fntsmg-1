@@ -146,7 +146,7 @@ static int semi_of(int v) { return v * 61 / 128; }
 /* ------------------------------------------------------ cola de mensajes --- */
 
 enum { M_PARAM = 1, M_MODEL, M_MIX, M_FX, M_PERF, M_PLAY, M_BPM, M_SWING, M_MUTE, M_FILL, M_QUEUE, M_CHAIN, M_AZAR,
-       M_LFO, M_TRANSP, M_MUTEQ, M_TRIG, M_CHAINSET, M_MIDI, M_NOTEOFF, M_SCL2, M_LFO2, M_ARPCFG, M_ARPKEY, M_PERFK, M_SAMPOFF, M_ARPCFG2 };
+       M_LFO, M_TRANSP, M_MUTEQ, M_TRIG, M_CHAINSET, M_MIDI, M_NOTEOFF, M_SCL2, M_LFO2, M_ARPCFG, M_ARPKEY, M_PERFK, M_SAMPOFF, M_ARPCFG2, M_MIDI2, M_CC };
 static void post(fg_box_t *b, unsigned type, unsigned t, unsigned a, unsigned bb, int32_t v)
 {
     uint16_t w = b->mq_w, n = (uint16_t)((w + 1u) % (sizeof b->mq / sizeof b->mq[0]));
@@ -158,6 +158,9 @@ static void post(fg_box_t *b, unsigned type, unsigned t, unsigned a, unsigned bb
 }
 
 static void arp_key(fg_box_t *b, unsigned s, unsigned key, unsigned lk, int on);
+static void note_off(fg_box_t *b, unsigned t);
+static void mo_push(fg_box_t *b, uint32_t pkt);
+static unsigned ochan(const fg_box_t *b, unsigned t) { return (b->och + t) & 15u; }   /* canal de salida de la pista t */
 typedef struct { uint8_t v, c, p, r; int8_t u; uint8_t lk[12], au[8]; } fg_step_v2_t;   /* el paso de v1 y v2 */
 static void au_set(fg_step_t *st, unsigned i, unsigned v)
 {
@@ -266,6 +269,11 @@ static void apply_msg(fg_box_t *b, const fbx_msg_t *m)
         if (n == 1u) fg_seq_queue(q, q->chain[0]);   /* una sola fila: ese patrón en loop */
         break; }
     case M_MIDI: b->mclk_out = m->a; b->mnotes_out = m->b; b->ck_in = (uint8_t)(m->v != 0); if (!b->ck_in) b->ck_on = 0; break;
+    case M_MIDI2:                                         /* GLO pág. 3: ENTRADA (a) y canal de salida de la pista 1 (b) */
+        if (b->ck_filt != m->a) { b->ck_filt = m->a; b->ck_src = 0; b->ck_have = 0; b->ck_cnt = 0; }
+        if (b->och != m->b) { for (unsigned t = 0; t < 8; t++) note_off(b, t); b->och = m->b; }   /* (lo que sonaba se suelta en su canal) */
+        break;
+    case M_CC: if (b->mnotes_out) mo_push(b, 0x0Bu | (0xB0u | ochan(b, m->t)) << 8 | (uint32_t)(m->a & 127u) << 16 | (uint32_t)(m->v & 127) << 24); break;
     case M_SAMPOFF:                                       /* la app va a borrar o escribir TUYOS: lo que suene de ahí se calla */
         for (unsigned k = 0; k < 2u; k++) { usr_off(&b->K.sm[k]); usr_off(&b->SN.sm[k]); usr_off(&b->MT.sm[k]); usr_off(&b->PC.sm[k]); }
         for (unsigned s = 0; s < 4u; s++) for (unsigned k = 0; k < FGY_VOICES; k++) if (b->SY[s].v[k].model == FGY_SAMPLE) { usr_off(&b->SY[s].v[k].smp); b->SY[s].v[k].on = b->SY[s].v[k].smp.on; }
@@ -440,7 +448,7 @@ static void run_arp(fg_box_t *b, unsigned n)
     }
 }
 
-/* notas MIDI de salida: canal = pista, la nota del golpe (percusión: 36 38 42 39), se sueltan solas */
+/* notas MIDI de salida: canal = pista (desde el CANAL de GLO pág. 3), la nota del golpe (percusión: 36 38 42 39), se sueltan solas */
 static const uint8_t DRUM_NOTE[4] = {36, 38, 42, 39};
 static void mo_push(fg_box_t *b, uint32_t pkt)
 {
@@ -453,7 +461,7 @@ static void mo_push(fg_box_t *b, uint32_t pkt)
 static void note_off(fg_box_t *b, unsigned t)
 {
     if (!b->off_note[t]) return;
-    mo_push(b, 0x08u | (0x80u | t) << 8 | (uint32_t)b->off_note[t] << 16);
+    mo_push(b, 0x08u | (0x80u | ochan(b, t)) << 8 | (uint32_t)b->off_note[t] << 16);
     b->off_note[t] = 0;
 }
 static void note_out(fg_box_t *b, const fg_seq_ev_t *e)
@@ -463,7 +471,7 @@ static void note_out(fg_box_t *b, const fg_seq_ev_t *e)
     if (t < 4) note = DRUM_NOTE[t];
     else { fg_seq_params(&b->Q, t, e->mask, e->lk, p); note = (unsigned)(24 + p[0] * 61 / 128); }
     note_off(b, t);
-    mo_push(b, 0x09u | (0x90u | t) << 8 | note << 16 | (uint32_t)(e->vel ? e->vel : 1u) << 24);
+    mo_push(b, 0x09u | (0x90u | ochan(b, t)) << 8 | note << 16 | (uint32_t)(e->vel ? e->vel : 1u) << 24);
     b->off_note[t] = (uint8_t)note;
     b->off_left[t] = t < 4 ? 4410 : (e->len > 64 ? e->len : 64);
 }
@@ -479,12 +487,17 @@ int fg_box_midi_out(fg_box_t *b, uint32_t *pkt)
  * intervalos; la fase se compara en cada corchea (12 pulsos: ahí el swing no mueve el tick) contra el tick que el
  * secuenciador tiene para ese momento, y se corrige un cuarto del desfase (o todo, si pasa de 10 ms) moviendo el
  * siguiente tick. Lo ya agendado (2 ticks adelante) no se mueve: la corrección es de pocas muestras */
-void fg_box_clock(fg_box_t *b, uint8_t c, uint32_t age)
+void fg_box_clock(fg_box_t *b, uint8_t c, uint32_t age, unsigned src)
 {
     fg_seq_t *q = &b->Q;
     fbx_msg_t m;
     if (!b->ck_in) return;
     int32_t te = (int32_t)(q->clock - age);
+    if (src && b->ck_filt && src != b->ck_filt) return;  /* ENTRADA: solo USB o solo TRS */
+    if (src && b->ck_src != src) {                       /* LAS DOS: dos relojes revueltos se leen como uno que brinca */
+        if (b->ck_src && b->ck_have && te - b->ck_last < (int32_t)(q->sr / 2u)) return;   /* sigue el que llegó primero */
+        b->ck_src = (uint8_t)src; b->ck_have = 0; b->ck_cnt = 0;   /* el otro calló medio segundo: se cambia */
+    }
     if (c == 0xFA || c == 0xFB) {                        /* arranca con el primer pulso: ese es el tick 0 */
         b->ck_on = 1; b->ck_n = 0;
         if (q->playing) { m.type = M_PLAY; m.v = 0; apply_msg(b, &m); }
@@ -677,6 +690,12 @@ static void send_arp(fg_box_t *b, unsigned t)
 static void send_param(fg_box_t *b, unsigned t, unsigned m, unsigned i) { post(b, M_PARAM, t, m, i, b->s.p[t][m][i]); }
 static void send_mutes(fg_box_t *b, int now) { post(b, M_MUTE, 0, b->has_pend ? b->pend : b->mute, b->solo, now); }
 static void send_midi_cfg(fg_box_t *b) { post(b, M_MIDI, 0, b->s.reloj >> 1 & 1u, (b->s.mnotes & 2u) != 0, b->s.reloj & 1u); }
+/* GLO pág. 3 (del aparato): la ENTRADA y el canal de salida de la pista 1 (con PISTA ELEGIDA, lo que sale va en 1..8) */
+static unsigned out_base(const fg_box_t *b) { return b->mch < FBX_CH_SEL ? b->mch : 0u; }
+static void send_midi_dev(fg_box_t *b) { post(b, M_MIDI2, 0, b->msrc, out_base(b), 0); }
+/* lo que se mueve a mano sale como CC por el canal de la pista (si NOTAS Y CC sale): perillas 16–23, mezcla */
+static const uint8_t MIXCC[8] = {7, 10, 12, 91, 24, 25, 26, 27};
+static void cc_out(fg_box_t *b, unsigned t, unsigned cc, int v) { if (b->s.mnotes & 2u) post(b, M_CC, t, cc, 0, v); }
 /* CADENA: las filas llenas de arriba a abajo (una vacía se salta), cada una sus veces; se despliega para el
  * secuenciador */
 static unsigned chain_rows(const fg_box_t *b) { unsigned n = 0; for (unsigned r = 0; r < 16; r++) n += b->s.crow[r] < FBX_NP; return n; }
@@ -1024,11 +1043,9 @@ static int target(fg_box_t *b, unsigned k, tgt_t *g)
             g->kind = TK_GLO; g->idx = (uint8_t)k; g->label = L[k]; g->min = MI[k]; g->max = MA[k]; g->step8 = ST[k]; return 1;
         }
         if (b->pn == 2) {                                /* pág. 3: la pantalla (del aparato, no del proyecto) */
-            static const char *const L[4] = {"INTERFAZ", "UBICACIÓN", 0, 0};
-            static const int16_t MA[4] = {2, 1, 0, 0};
-            static const uint16_t ST[4] = {96, 64, 0, 0};
-            g->label = L[k] ? L[k] : "–";
-            if (!L[k]) return 0;
+            static const char *const L[4] = {"INTERFAZ", "INFO", "CANAL", "ENTRADA"};
+            static const int16_t MA[4] = {2, 1, FBX_CH_SEL, 2};
+            static const uint16_t ST[4] = {96, 64, 96, 96};
             g->kind = TK_GLO3; g->idx = (uint8_t)k; g->label = L[k]; g->max = MA[k]; g->step8 = ST[k]; return 1;
         }
         {
@@ -1069,7 +1086,7 @@ static int tget(fg_box_t *b, const tgt_t *g)
     case TK_LFO: return b->s.lfo[t][g->idx];
     case TK_GLO: return g->idx == 0 ? b->s.bpm : g->idx == 1 ? b->s.swing : g->idx == 2 ? b->s.transp : b->s.scale;
     case TK_GLO2: return g->idx == 0 ? b->s.muteq : g->idx == 1 ? b->s.reloj : g->idx == 2 ? fg_lang : b->s.mnotes;
-    case TK_GLO3: return g->idx == 0 ? b->avisos : b->ubic;
+    case TK_GLO3: return g->idx == 0 ? b->avisos : g->idx == 1 ? b->ubic : g->idx == 2 ? b->mch : b->msrc;
     case TK_CHAIN: { unsigned r = b->crow_cur; return g->idx == 0 ? (b->s.crow[r] == 255 ? 0 : b->s.crow[r] + 1) : g->idx == 1 ? b->s.crep[r] : b->s.chain_on; }
     }
     return 0;
@@ -1101,14 +1118,14 @@ static void tset(fg_box_t *b, const tgt_t *g, int v)
         }
         break;
     case TK_PARAM:
-        P(b, t)[g->idx] = (uint8_t)v; send_param(b, t, m, g->idx);
+        P(b, t)[g->idx] = (uint8_t)v; send_param(b, t, m, g->idx); cc_out(b, t, 16u + g->idx, v);
         if (b->rec && b->playing && b->pos[t] >= 0) au_set(&tr->st[b->pos[t]], g->idx, (unsigned)v);
         break;
     case TK_AZAR: b->s.azar[t] = (uint8_t)v; post(b, M_AZAR, t, 0, 0, v); break;
     case TK_PLOCK: for (unsigned k = 0; k < nhs; k++) tr->st[hs[k]].lk[g->idx] = (uint8_t)v; break;
     case TK_MIX:
         if (g->idx < 4) b->s.mix[t][g->idx] = (uint8_t)v; else b->s.mix2[t][g->idx - 4] = (uint8_t)v;
-        post(b, M_MIX, t, g->idx, 0, v); break;
+        post(b, M_MIX, t, g->idx, 0, v); cc_out(b, t, MIXCC[g->idx & 7u], v); break;
     case TK_SCL2:
         if (g->idx == 0) { move_steps(b, v); break; }
         b->s.scl2[t][g->idx] = (uint8_t)v; post(b, M_SCL2, t, g->idx, 0, v); break;
@@ -1158,7 +1175,8 @@ static void tset(fg_box_t *b, const tgt_t *g, int v)
         else { if (g->idx == 1) b->s.reloj = (uint8_t)v; else b->s.mnotes = (uint8_t)v; send_midi_cfg(b); }
         break;
     case TK_GLO3:                                        /* (del aparato, no del proyecto) */
-        if (g->idx == 0) b->avisos = (uint8_t)v; else b->ubic = (uint8_t)v;
+        if (g->idx == 0) b->avisos = (uint8_t)v; else if (g->idx == 1) b->ubic = (uint8_t)v;
+        else { if (g->idx == 2) b->mch = (uint8_t)v; else b->msrc = (uint8_t)v; send_midi_dev(b); }
         dev_dirty = 1;
         return;
     case TK_CHAIN: {
@@ -1287,6 +1305,10 @@ static void tfmt(fg_box_t *b, const tgt_t *g, int v, char *o, unsigned cap)
         return;
     case TK_GLO3:
         if (g->idx == 0) { static const char *const A[3] = {"1 SEG", "2 SEG", "NO QUITAR"}; scpy(o, A[clampi(v, 0, 2)], cap); }
+        else if (g->idx == 2) {                          /* las 8 pistas en canales seguidos, o el 16 toca la elegida */
+            if (v >= (int)FBX_CH_SEL) scpy(o, "PISTA ELEGIDA 16", cap);
+            else { o[0] = 0; cati(o, v + 1, cap); scat(o, "–", cap); cati(o, v + 8, cap); }
+        } else if (g->idx == 3) { static const char *const E[3] = {"LAS DOS", "USB", "TRS"}; scpy(o, E[clampi(v, 0, 2)], cap); }
         else scpy(o, v ? "SÍ" : "NO", cap);
         return;
     case TK_CHAIN:
@@ -1461,7 +1483,7 @@ static void ub_flush(fg_box_t *b)
 static void dev_flush(fg_box_t *b)
 {
     if (!dev_dirty || !b->store_write || b->playing) return;
-    uint8_t d[3] = {1, fg_lang, (uint8_t)((b->avisos & 3u) | (b->ubic ? 0u : 4u) | (b->tip_seen ? 8u : 0u))};   /* [versión][idioma][avisos, sin franja, gestos vistos] */
+    uint8_t d[5] = {1, fg_lang, (uint8_t)((b->avisos & 3u) | (b->ubic ? 0u : 4u) | (b->tip_seen ? 8u : 0u)), b->mch, b->msrc};   /* [versión][idioma][avisos, sin franja, gestos vistos][CANAL][ENTRADA] */
     if (!b->store_write(FBX_DEV_SLOT, d, sizeof d)) dev_dirty = 0; else b->retry_ms = b->now + 30000u;
 }
 static void dev_load(fg_box_t *b)
@@ -1469,6 +1491,8 @@ static void dev_load(fg_box_t *b)
     uint8_t d[8]; uint32_t n = 0;
     if (b->store_read && !b->store_read(FBX_DEV_SLOT, d, sizeof d, &n) && n >= 2u && d[0] == 1u && d[1] < FG_LANGS) fg_lang = d[1];
     if (n >= 3u && d[0] == 1u) { b->avisos = (d[2] & 3u) <= 2u ? d[2] & 3u : 1u; b->ubic = !(d[2] & 4u); b->tip_seen = (d[2] & 8u) != 0; }
+    if (n >= 5u && d[0] == 1u) { b->mch = d[3] <= FBX_CH_SEL ? d[3] : 0u; b->msrc = d[4] <= 2u ? d[4] : 0u; }   /* (0.10.4) */
+    b->ck_filt = b->msrc; b->och = (uint8_t)out_base(b);   /* (antes de que arranque el audio) */
 }
 /* el banco desde un búfer (la flash o la app); 0 = bien */
 static int ub_from(const uint8_t *q, uint32_t n)
@@ -2535,11 +2559,14 @@ void fg_box_tick(fg_box_t *b, uint32_t now)
     }
 }
 
-void fg_box_midi_in(fg_box_t *b, uint8_t st, uint8_t d1, uint8_t d2)
+void fg_box_midi_in(fg_box_t *b, unsigned src, uint8_t st, uint8_t d1, uint8_t d2)
 {
-    unsigned t = st & 0x0Fu, ty = st & 0xF0u;
+    unsigned ch = st & 0x0Fu, ty = st & 0xF0u, t;
     char lab[44], val[28];
-    if (!(b->s.mnotes & 1u) || t > 7u) return;
+    if (!(b->s.mnotes & 1u)) return;
+    if (src && b->msrc && src != b->msrc) return;        /* ENTRADA: solo USB o solo TRS */
+    if (b->mch >= FBX_CH_SEL) { if (ch != 15u) return; t = b->sel; }   /* PISTA ELEGIDA: el canal 16 toca la que se ve */
+    else { t = ch - b->mch; if (ch < b->mch || t > 7u) return; }
     if (ty == 0x90u && d2) b->idle_ms = b->now;         /* (tocar por MIDI tampoco es reposo) */
     if (t >= 4 && (ty == 0x90u || ty == 0x80u)) {        /* el fin de nota va a donde fue la nota (al ARP o al sinte) */
         uint32_t *ma = &b->marp[t - 4][(d1 >> 5) & 3u], bit = 1u << (d1 & 31u);
@@ -2565,17 +2592,21 @@ void fg_box_midi_in(fg_box_t *b, uint8_t st, uint8_t d1, uint8_t d2)
         return;
     }
     if (ty != 0xB0u) return;
-    int mx = d1 == 7 ? 0 : d1 == 10 ? 1 : d1 == 12 ? 2 : d1 == 91 ? 3 : -1;
+    int mx = -1;
+    for (unsigned i = 0; i < 8u; i++) if (MIXCC[i] == d1) mx = (int)i;
     scpy(lab, TN[t], sizeof lab); scat(lab, " · ", sizeof lab);
     if (d1 >= 16 && d1 <= 23) {                          /* las 8 perillas del motor de la pista */
         unsigned i = d1 - 16u, m = b->s.model[t];
         b->s.p[t][m][i] = d2; send_param(b, t, m, i);
         if (i == 7) scat(lab, "NIVEL", sizeof lab); else scat(lab, PL(b, t, i), sizeof lab);
         if (i == 7) { val[0] = 0; cati(val, d2, sizeof val); } else fmt_param(b, t, i, d2, 0, val, sizeof val);
-    } else if (mx >= 0) {
-        b->s.mix[t][mx] = d2; post(b, M_MIX, t, (unsigned)mx, 0, d2);
-        scat(lab, MIXL[mx], sizeof lab);
-        fmt_mix((unsigned)mx, d2, val, sizeof val);
+    } else if (mx >= 0) {                                /* la mezcla: ENV pág. 1 (7 10 12 91) y pág. 2 (24–27) */
+        tgt_t g; g.kind = TK_MIX; g.idx = (uint8_t)mx; g.label = 0;
+        if (mx < 4) b->s.mix[t][mx] = d2; else b->s.mix2[t][mx - 4] = d2;
+        post(b, M_MIX, t, (unsigned)mx, 0, d2);
+        static const char *const L2[4] = {"FILTRO", "ANCHO", "SATURACIÓN", "SIDECHAIN"};
+        scat(lab, mx < 4 ? MIXL[mx] : L2[mx - 4], sizeof lab);
+        unsigned sv = b->sel; b->sel = (uint8_t)t; tfmt(b, &g, d2, val, sizeof val); b->sel = (uint8_t)sv;   /* (el formato es el de la pista que llegó) */
     } else return;
     if (t == b->sel) clear_acc(b);
     show_ov(b, lab, val, d2 * 2);
