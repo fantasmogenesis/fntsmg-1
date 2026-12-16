@@ -24,8 +24,8 @@ enum { FG_VIEW_VIS, FG_VIEW_MIX, FG_VIEW_PAT };
 enum { FG_VIS_REP4 = 1u << 12, FG_VIS_REP8 = 1u << 13 };
 
 typedef struct {
-    uint8_t t, m, p[8];
-    uint16_t q[8], vq;                 /* p y velocidad como fracción Q8 (0..256) */
+    uint8_t t, k, m, vel, p[8];        /* t: la pista; k: el dibujo (0..3 el de esa percusión, 4 sinte); m: su modelo */
+    uint16_t q[8];                     /* p como fracción Q8 (0..256) */
     uint32_t seed, born;
 } fg_vis_ent_t;
 
@@ -61,13 +61,16 @@ typedef struct {
     uint32_t kph;
     uint8_t tex, dash;                 /* la textura del sinte que se dibuja (0 sólida, 1 punteada, 2 a rayas, 3 doble) y el anillo punteado del bombo */
     int16_t clip0, clip1;              /* la columna del sinte (x de diseño; clip1 = 0: sin columna) */
+    uint16_t vy0, vh;                  /* dónde cae el espacio de diseño en la pantalla (filas) */
 } fg_vis_t;
 
 uint32_t fg_vis_size(unsigned w, unsigned h, unsigned hist);
 void fg_vis_init(fg_vis_t *v, void *mem, unsigned w, unsigned h, unsigned hist, uint32_t seed);
+/* el visual completo en las filas y0..y0+h (debajo de una rejilla, por ejemplo); 0, alto: la pantalla entera */
+void fg_vis_view(fg_vis_t *v, unsigned y0, unsigned h);
 
 /* un golpe (FG_EV_TRIG con FG_EVF_FIRST o MANUAL): p son las 8 perillas ya con locks (fg_seq_params) */
-void fg_vis_hit(fg_vis_t *v, unsigned t, unsigned m, unsigned vel, const uint8_t p[8], uint32_t now_ms);
+void fg_vis_hit(fg_vis_t *v, unsigned t, unsigned k, unsigned m, unsigned vel, const uint8_t p[8], uint32_t now_ms);
 void fg_vis_level(fg_vis_t *v, unsigned t, int32_t peak);      /* pico posfader de la pista, Q15; cada ~4 bloques */
 
 /* un cuadro: estelas, golpes vivos, vista; luego fg_vis_band() para y0 = 0, 16, 32… */

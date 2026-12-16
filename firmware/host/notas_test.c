@@ -9,8 +9,8 @@ int fg_core1_wait(void) { return 0; }
 uint32_t fg_now(void) { return 0; }
 static const uint8_t W2K[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static void run(unsigned ms) { static int32_t o[2 * FG_BLOCK]; double acc = 0; for (unsigned i = 0; i < ms; i++) { B.now++; fg_box_tick(&B, B.now); acc += FG_SR / 1000.0; while (acc >= FG_BLOCK) { acc -= FG_BLOCK; fg_box_audio(&B, o, FG_BLOCK); } fg_box_idle(&B); } }
-static unsigned sy_held(unsigned s) { unsigned n = 0; for (int k = 0; k < FGY_VOICES; k++) n += B.SY[s].v[k].on && B.SY[s].v[k].gate != 0; return n; }
-static int ca_held(unsigned t) { const fg_cand_t *c = &B.CA[t]; return c->on && c->gated && c->gate > c->t; }
+static unsigned sy_held(unsigned s) { const fbx_eng_t *e = &B.E[4 + s]; unsigned n = 0; if (e->k == FBX_EK_SYNTH) for (int k = 0; k < FGY_VOICES; k++) n += e->u.synth.v[k].on && e->u.synth.v[k].gate != 0; return n; }
+static int ca_held(unsigned t) { if (B.E[t].k != FBX_EK_CAND) return 0; const fg_cand_t *c = &B.E[t].u.cand; return c->on && c->gated && c->gate > c->t; }
 static void model(unsigned m) { B.s.model[4] = (uint8_t)m; fg_box_enc(&B, FE_ALGO, 1); fg_box_enc(&B, FE_ALGO, -1); run(50); }
 static void arp(int on)                                  /* K1 en la página ARP: 0 apagado, 1 arriba */
 {
@@ -25,10 +25,10 @@ int main(void)
     fg_box_button(&B, FB_ARP, 1); fg_box_button(&B, FB_ARP, 0); run(50);   /* ARP: las blancas son notas */
 
     /* 1. ÓRGANO (motor nuevo, una voz) con la tecla abajo, cambio a DRON (de los de antes), suelto */
-    model(15); printf("motor: %s\n", fbx_model_name(4, B.s.model[4]));
+    model(15); printf("motor: %s\n", fbx_model_name(&B, 4, B.s.model[4]));
     fg_box_key(&B, W2K[0], 1); run(200);
     printf("ÓRGANO sostenido: %d (1 = bien)\n", ca_held(4)); bad += !ca_held(4);
-    fg_box_enc(&B, FE_ALGO, 1); run(50); printf("cambio a %s con la tecla abajo\n", fbx_model_name(4, B.s.model[4]));
+    fg_box_enc(&B, FE_ALGO, 1); run(50); printf("cambio a %s con la tecla abajo\n", fbx_model_name(&B, 4, B.s.model[4]));
     fg_box_key(&B, W2K[0], 0); run(1500);
     printf("soltada: ÓRGANO sigue sostenido %d (0 = bien)\n", ca_held(4)); bad += ca_held(4);
 

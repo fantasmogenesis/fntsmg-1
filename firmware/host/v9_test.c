@@ -54,13 +54,13 @@ int main(int argc, char **argv)
         while (B.sel != t) { fg_box_enc(&B, FE_SELECT, 1); run(100); }
         unsigned first = B.s.model[t], cnt = 0, mud = 0;
         do {
-            fg_box_enc(&B, FE_ALGO, 1); run(30);
-            double e = energy(600);
+            fg_box_enc(&B, FE_ALGO, 1);
+            double e = energy(630);                       /* (desde el golpe: GRANIZO de fábrica dura menos de 30 ms) */
             cnt++;
-            if (e < 1e6) { mud++; printf("      MUDO: %s · %s (%.3g)\n", NM8[t], fbx_model_name(t, B.s.model[t]) + 1, e); }
-        } while (B.s.model[t] != first && cnt < 20);
-        printf("%s  %s: %u motores, %u mudos\n", mud ? "FALLA" : "bien ", NM8[t], cnt, mud);
-        bad += mud != 0;
+            if (e < 1e6) { mud++; printf("      MUDO: %s · %s (%.3g)\n", NM8[t], fbx_model_name(&B, t, B.s.model[t]) + 1, e); }
+        } while (B.s.model[t] != first && cnt < 40);
+        printf("%s  %s: %u motores, %u mudos\n", mud || cnt != 26u ? "FALLA" : "bien ", NM8[t], cnt, mud);
+        bad += mud != 0 || cnt != 26u;                     /* (#12: los 26 en cada pista, con SAMPLE) */
     }
     printf(bad ? "FALLAS %d\n" : "todo bien\n", bad);
     return bad;

@@ -57,6 +57,12 @@ static int32_t scale(int32_t x, unsigned k) { return x * (int32_t)k / 127; }
 static int32_t env_step(fg_cand_t *c)
 {
     if (c->gated && c->t >= c->gate) c->gated = 0;
+    if (c->ext & 1u) {                                   /* la ADSR del aparato manda: arriba hasta soltar (y su salida, si es la del motor) */
+        if (!c->gated && (c->ext & 2u)) { c->amp = fg_mul30(c->amp, c->kr); if (c->amp < 2000) c->on = 0; }
+        else c->amp = amp_top(c);
+        c->t++;
+        return c->amp;
+    }
     if (!c->gated) { c->amp = fg_mul30(c->amp, c->kr); if (c->amp < 2000) c->on = 0; }
     else if (c->att_inc) { c->amp += c->att_inc; if (c->amp >= amp_top(c)) { c->amp = amp_top(c); c->att_inc = 0; } }
     else { int32_t s = fg_mul30(amp_top(c), c->sus); c->amp = s + fg_mul30(c->amp - s, c->kd); }
@@ -227,7 +233,7 @@ void fg_cand_trig(fg_cand_t *c, unsigned vel, uint32_t gate)
     case FGC_TABLA: {
         unsigned f = p[6];
         c->att_inc = f > 64 ? (int32_t)(top / (int32_t)(1u + (f - 64u) * (FG_SR / 50u) / 63u)) : top / 40;
-        c->kd = fg_decay(70u + f / 2u, 0, 127);
+        c->kd = fg_decay(f > 114u ? 127u : 70u + f / 2u, 0, 127);   /* (f de 115 a 127 se pasaba de la tabla) */
         c->sus = f < 40 ? 0 : f > 100 ? FG_ONE30 : (FG_ONE30 / 60) * (int32_t)(f - 40u);
         c->kr = fg_decay(30u + f / 2u, 0, 127);
         c->env2 = FG_ONE30; c->k2 = fg_decay(50u + f / 3u, 0, 127);
@@ -453,9 +459,10 @@ static void render_pliegue(fg_cand_t *c, int32_t *out, unsigned n)
     int32_t g = 4096 + p[1] * 7 * 4096 / 127, off = (p[2] - 64) * 256;
     int32_t top = amp_top(c);
     for (unsigned i = 0; i < n; i++) {
-        int32_t e = c->env2;
+        int32_t e = c->env2, ea = e;
         if (!(p[5] == 127 && c->gated && c->t < c->gate)) c->env2 = fg_mul30(c->env2, c->k2);
         if (c->t >= c->gate) c->gated = 0;
+        if (c->ext & 1u) { if (!c->gated && (c->ext & 2u)) c->amp = fg_mul30(c->amp, c->k2); else c->amp = top; ea = c->amp; }
         if ((c->t & 7u) == 0) {
             int32_t tq = top >> 14, open = tq ? (e >> 14) * 256 / tq : 0;          /* 0..256 */
             int32_t closed = 12000 - (int32_t)((11920LL * (256 - open) * p[6]) >> 15);   /* COMPUERTA: cuánto cierra el filtro */
@@ -469,10 +476,10 @@ static void render_pliegue(fg_cand_t *c, int32_t *out, unsigned n)
         int32_t x = (int32_t)(((int64_t)s * g) >> 12) + off;
         int32_t y = fg_fold(x);
         fg_svf2(&c->f[0], y, c->fb, 60000);
-        int32_t v = fg_mul30(c->f[0].lo + (y >> 4), e);
+        int32_t v = fg_mul30(c->f[0].lo + (y >> 4), ea);
         out[i] += level(c, fg_soft(v * 3 / 2));
         c->t++;
-        if (e < 2000 && c->t > 64) { c->on = 0; break; }
+        if (c->ext & 1u ? (c->ext & 2u) && !c->gated && ea < 2000 : e < 2000 && c->t > 64) { c->on = 0; break; }
     }
 }
 static void render_tabla(fg_cand_t *c, int32_t *out, unsigned n)
@@ -629,7 +636,7 @@ static void render_organo(fg_cand_t *c, int32_t *out, unsigned n)
         for (int k = 0; k < 6; k++) { c->ph[k] += c->inc[k]; s += (fg_sin(c->ph[k]) * w[k]) >> 8; }
         if (c->env3 > 1000) { s += fg_mul30(fg_sin(c->ph[3]), c->env3) / 2; c->env3 = fg_mul30(c->env3, c->k3); }   /* PERCUSIÓN */
         int32_t am = 32768 - ((fg_sin(c->lph) + 32767) * depth >> 16);
-        s = (s * am) >> 15;
+        s = (int32_t)(((int64_t)s * am) >> 15);              /* (en 32 bits, GRAVES y AGUDOS altos con la PERCUSIÓN se desbordaban) */
         int32_t a = env_step(c);
         out[i] += level(c, fg_soft(fg_mul30(s, a)));
     }

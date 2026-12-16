@@ -13,37 +13,30 @@ static int px_take_buf(int user);                          /* (comparte pack_buf
 
 /* ------------------------------------------------------------------ tablas --- */
 
-static const char *const TN[8] = {"BOMBO", "CAJA", "METAL", "PERC", "SINTE A", "SINTE B", "SINTE C", "SINTE D"};
+static const char *const TN[8] = {"PISTA 1", "PISTA 2", "PISTA 3", "PISTA 4", "PISTA 5", "PISTA 6", "PISTA 7", "PISTA 8"};
 #define DSAMPLE 2u                                       /* SAMPLE en la percusión (en los sintes: FGY_SAMPLE) */
-/* Los motores de cada pista (0.10). Cada uno tiene su lugar en el proyecto (s.model, s.p[t][m]), que no se mueve entre
- * versiones: los de antes siguen donde estaban y los nuevos van después. ALGO los recorre en ORD. Los que salieron
- * (APLAUSO, CUERDAS, TEXTURA) conservan su lugar, pero no se eligen: al abrir un proyecto pasan a GONE.
- * CAND: el motor nuevo de ese lugar (fg_cand.h); CN_OLD es el de siempre de la pista; CN_PLACA, la PLACA en PERC. */
-enum { CN_OLD = 255, CN_PLACA = 254 };
+/* El catálogo (0.10, v10): cada motor tiene un número que no cambia nunca, porque va en los proyectos y en el banco de
+ * sonidos (los que salieron conservan el suyo). Cada pista tiene 16 lugares (s.model, s.p[t][m]) y s.eng[t][m] dice
+ * qué motor hay en cada uno. Hasta la v9 el lugar decía el motor: esos proyectos abren con DEFMAP. ALGO recorre los
+ * lugares en ORD. Los que salieron (APLAUSO, CUERDAS, TEXTURA) no se eligen: al abrir un proyecto pasan a gone_id */
+enum { E_BARRIDO, E_MEMBRANA, E_IMPACTO, E_CAJA, E_APLAUSO, E_CAJA909, E_PALMAS, E_GRANIZO, E_PLACA, E_METALICO,
+       E_GOTA, E_CHATARRA, E_PARCHE, E_SH, E_ACIDO, E_FM, E_CUERDAS, E_TEXTURA, E_DRON, E_DUB, E_RESONADOR,
+       E_CUATRO, E_PLIEGUE, E_TABLA, E_OXIDO, E_ENJAMBRE, E_FASE, E_ORGANO, E_SAMPLE, E_N, E_NONE = 255 };
 static const uint8_t NSTORE[8] = {4, 5, 4, 5, 16, 16, 16, 16};
-#define CYN {CN_OLD, CN_OLD, CN_OLD, CN_OLD, CN_OLD, CN_OLD, CN_OLD, CN_OLD, CN_OLD, FGC_CUATRO, FGC_PLIEGUE, FGC_TABLA, FGC_OXIDO, FGC_ENJAMBRE, FGC_FASE, FGC_ORGANO}
-static const uint8_t CAND[8][FBX_NM] = {{CN_OLD, CN_OLD, CN_OLD, FGC_IMPACTO}, {CN_OLD, CN_OLD, CN_OLD, FGC_CAJA909, FGC_PALMAS},
-                                        {CN_OLD, CN_OLD, CN_OLD, FGC_METALICO}, {CN_OLD, CN_OLD, CN_OLD, FGC_PARCHE, CN_PLACA}, CYN, CYN, CYN, CYN};
+#define X11 E_NONE, E_NONE, E_NONE, E_NONE, E_NONE, E_NONE, E_NONE, E_NONE, E_NONE, E_NONE, E_NONE
+#define DMY {E_SH, E_ACIDO, E_FM, E_CUERDAS, E_TEXTURA, E_DRON, E_DUB, E_RESONADOR, E_SAMPLE, E_CUATRO, E_PLIEGUE, E_TABLA, E_OXIDO, E_ENJAMBRE, E_FASE, E_ORGANO}
+static const uint8_t DEFMAP[8][FBX_NM] = {{E_BARRIDO, E_MEMBRANA, E_SAMPLE, E_IMPACTO, E_NONE, X11}, {E_CAJA, E_APLAUSO, E_SAMPLE, E_CAJA909, E_PALMAS, X11},
+                                          {E_GRANIZO, E_PLACA, E_SAMPLE, E_METALICO, E_NONE, X11}, {E_GOTA, E_CHATARRA, E_SAMPLE, E_PARCHE, E_PLACA, X11},
+                                          DMY, DMY, DMY, DMY};
+#undef X11
+#undef DMY
+/* el motor que reemplaza a uno que salió (E_NONE: no salió) */
+static unsigned gone_id(unsigned id) { return id == E_APLAUSO ? E_PALMAS : id == E_CUERDAS || id == E_TEXTURA ? E_TABLA : E_NONE; }
 static const uint8_t ORD_D[4][5] = {{0, 3, 1, 2}, {0, 3, 4, 2}, {0, 3, 1, 2}, {0, 1, 3, 4, 2}};
 static const uint8_t NORD_D[4] = {4, 4, 4, 5};
 static const uint8_t ORD_Y[14] = {FGY_SH, FGY_ACIDO, FGY_FM, 9, 13, 14, 10, 11, 12, 15, FGY_DRON, FGY_DUB, FGY_RESONADOR, FGY_SAMPLE};
 static unsigned nord(unsigned t) { return t < 4 ? NORD_D[t] : 14u; }
 static unsigned ord_at(unsigned t, unsigned k) { return t < 4 ? ORD_D[t][k] : ORD_Y[k]; }
-static unsigned ord_of(unsigned t, unsigned m) { for (unsigned k = 0; k < nord(t); k++) if (ord_at(t, k) == m) return k; return 0; }
-/* el que reemplaza a uno que salió (255: no salió) */
-static unsigned gone(unsigned t, unsigned m)
-{
-    if (t == 1 && m == 1) return 4;                      /* APLAUSO -> PALMAS */
-    if (t >= 4 && (m == FGY_CUERDAS || m == FGY_TEXTURA)) return 11;   /* -> TABLA */
-    return 255;
-}
-static unsigned model_ok(unsigned t, unsigned m) { if (m >= NSTORE[t]) return ord_at(t, 0); unsigned g = gone(t, m); return g != 255 ? g : m; }
-/* los nombres de los motores no se traducen: "\1" adelante (fg_lang.c lo quita) */
-static const char *const MNAME[4][5] = {{"\1BARRIDO", "\1MEMBRANA", "\1SAMPLE", "\1IMPACTO"}, {"\1CAJA", "\1APLAUSO", "\1SAMPLE", "\1CAJA 909", "\1PALMAS"},
-                                        {"\1GRANIZO", "\1PLACA", "\1SAMPLE", "\1METÁLICO"}, {"\1GOTA", "\1CHATARRA", "\1SAMPLE", "\1PARCHE", "\1PLACA"}};
-static const char *const YNAME[16] = {"\1SH", "\1ÁCIDO", "\1FM", "\1CUERDAS", "\1TEXTURA", "\1DRON", "\1DUB", "\1RESONADOR", "\1SAMPLE",
-                                      "\1CUATRO", "\1PLIEGUE", "\1TABLA", "\1ÓXIDO", "\1ENJAMBRE", "\1FASE", "\1ÓRGANO"};
-const char *fbx_model_name(unsigned t, unsigned m) { return t >= 4 ? YNAME[m % 16u] : MNAME[t % 4u][m % NSTORE[t % 4u]]; }
 #define SAMPLE_L {"AFINACIÓN", "SAMPLE", "PUNTO INICIO", "CAÍDA", "FILTRO", "DEGRADAR", "MODO"}
 static const char *const PLAB_D[4][3][7] = {
     {{"TONO", "BARRIDO", "CAÍDA", "PLEGAR", "SATURACIÓN", "CLIC", "PUNCH"}, {"TONO", "TENSIÓN", "CAÍDA", "MATERIAL", "DUREZA", "SATURACIÓN", "PUNCH"},
@@ -62,40 +55,80 @@ typedef struct { const char *name; uint8_t p[8]; } preset_t;
 /* presets de fábrica: 20 por motor, en motores/tools/presets.py (de ahí sale fg_presets.h con el NIVEL ya igualado) */
 #include "fg_presets.h"
 #define NP_(a) (sizeof(a) / sizeof(a[0]))
-/* (los de SAMPLE en el bombo y la caja son los de MUESTRA, que se convierten al leerlos: preset_p) */
-static const preset_t *const PR_D[4][3] = {{PR_BARRIDO, PR_MEMB, PR_KMUESTRA}, {PR_CAJA, PR_APLAUSO, PR_SMUESTRA}, {PR_GRANIZO, PR_PLACA, 0}, {PR_GOTA, PR_CHATARRA, 0}};
-static const uint8_t PRN_D[4][3] = {{NP_(PR_BARRIDO), NP_(PR_MEMB), NP_(PR_KMUESTRA)}, {NP_(PR_CAJA), NP_(PR_APLAUSO), NP_(PR_SMUESTRA)}, {NP_(PR_GRANIZO), NP_(PR_PLACA), 0},
-                                    {NP_(PR_GOTA), NP_(PR_CHATARRA), 0}};
-static const preset_t *const PR_Y[FGY_MODELS] = {PR_SH, PR_ACIDO, PR_FM, PR_CUERDAS, PR_TEXTURA, PR_DRON, PR_DUB, PR_RESON, 0};
-static const uint8_t PRN_Y[FGY_MODELS] = {NP_(PR_SH), NP_(PR_ACIDO), NP_(PR_FM), NP_(PR_CUERDAS), NP_(PR_TEXTURA), NP_(PR_DRON), NP_(PR_DUB), NP_(PR_RESON), 0};
-#define PRC_(a) {a, NP_(a)}
-static const struct { const preset_t *p; uint8_t n; } PR_C[FGC_N] = {                /* los motores nuevos (fg_cand), por su FGC_* */
-    [FGC_IMPACTO] = PRC_(PR_IMPACTO), [FGC_CAJA909] = PRC_(PR_CAJA909), [FGC_PARCHE] = PRC_(PR_PARCHE), [FGC_PALMAS] = PRC_(PR_PALMAS),
-    [FGC_METALICO] = PRC_(PR_METALICO), [FGC_CUATRO] = PRC_(PR_CUATRO), [FGC_PLIEGUE] = PRC_(PR_PLIEGUE), [FGC_TABLA] = PRC_(PR_TABLA),
-    [FGC_OXIDO] = PRC_(PR_OXIDO), [FGC_ENJAMBRE] = PRC_(PR_ENJAMBRE), [FGC_FASE] = PRC_(PR_FASE), [FGC_ORGANO] = PRC_(PR_ORGANO)};
+static const char *const SAMPLE_LAB[7] = SAMPLE_L;
+/* cada motor: su nombre (no se traduce: "\1" adelante, fg_lang.c lo quita), su clase y modelo (k, sub: los nuevos son
+ * FBX_EK_CAND con su FGC_*; SAMPLE es de la clase de la pista), las perillas y los presets de fábrica. Los de SAMPLE en
+ * el bombo y la caja son los de MUESTRA, que se convierten al leerlos (preset_p) */
+typedef struct { const char *name; uint8_t k, sub; const char *const *lab; const preset_t *pr; uint8_t npr; } eng_info_t;
+#define ED_(nm, k, s, lab, pr) {nm, k, s, lab, pr, NP_(pr)}
+#define EC_(nm, c, pr) {nm, FBX_EK_CAND, c, FGC_LAB[c], pr, NP_(pr)}
+#define EY_(nm, m, pr) {nm, FBX_EK_SYNTH, m, PLAB_Y[m], pr, NP_(pr)}
+static const eng_info_t ENG[E_N] = {
+    [E_BARRIDO] = ED_("\1BARRIDO", FBX_EK_KICK, FGK_BARRIDO, PLAB_D[0][0], PR_BARRIDO), [E_MEMBRANA] = ED_("\1MEMBRANA", FBX_EK_KICK, FGK_MEMBRANA, PLAB_D[0][1], PR_MEMB),
+    [E_IMPACTO] = EC_("\1IMPACTO", FGC_IMPACTO, PR_IMPACTO),
+    [E_CAJA] = ED_("\1CAJA", FBX_EK_SNARE, FGS_CAJA, PLAB_D[1][0], PR_CAJA), [E_APLAUSO] = ED_("\1APLAUSO", FBX_EK_SNARE, FGS_APLAUSO, PLAB_D[1][1], PR_APLAUSO),
+    [E_CAJA909] = EC_("\1CAJA 909", FGC_CAJA909, PR_CAJA909), [E_PALMAS] = EC_("\1PALMAS", FGC_PALMAS, PR_PALMAS),
+    [E_GRANIZO] = ED_("\1GRANIZO", FBX_EK_METAL, FGM_GRANIZO, PLAB_D[2][0], PR_GRANIZO), [E_PLACA] = ED_("\1PLACA", FBX_EK_METAL, FGM_PLACA, PLAB_D[2][1], PR_PLACA),
+    [E_METALICO] = EC_("\1METÁLICO", FGC_METALICO, PR_METALICO),
+    [E_GOTA] = ED_("\1GOTA", FBX_EK_PERC, FGP_GOTA, PLAB_D[3][0], PR_GOTA), [E_CHATARRA] = ED_("\1CHATARRA", FBX_EK_PERC, FGP_CHATARRA, PLAB_D[3][1], PR_CHATARRA),
+    [E_PARCHE] = EC_("\1PARCHE", FGC_PARCHE, PR_PARCHE),
+    [E_SH] = EY_("\1SH", FGY_SH, PR_SH), [E_ACIDO] = EY_("\1ÁCIDO", FGY_ACIDO, PR_ACIDO), [E_FM] = EY_("\1FM", FGY_FM, PR_FM),
+    [E_CUERDAS] = EY_("\1CUERDAS", FGY_CUERDAS, PR_CUERDAS), [E_TEXTURA] = EY_("\1TEXTURA", FGY_TEXTURA, PR_TEXTURA), [E_DRON] = EY_("\1DRON", FGY_DRON, PR_DRON),
+    [E_DUB] = EY_("\1DUB", FGY_DUB, PR_DUB), [E_RESONADOR] = EY_("\1RESONADOR", FGY_RESONADOR, PR_RESON),
+    [E_CUATRO] = EC_("\1CUATRO", FGC_CUATRO, PR_CUATRO), [E_PLIEGUE] = EC_("\1PLIEGUE", FGC_PLIEGUE, PR_PLIEGUE), [E_TABLA] = EC_("\1TABLA", FGC_TABLA, PR_TABLA),
+    [E_OXIDO] = EC_("\1ÓXIDO", FGC_OXIDO, PR_OXIDO), [E_ENJAMBRE] = EC_("\1ENJAMBRE", FGC_ENJAMBRE, PR_ENJAMBRE), [E_FASE] = EC_("\1FASE", FGC_FASE, PR_FASE),
+    [E_ORGANO] = EC_("\1ÓRGANO", FGC_ORGANO, PR_ORGANO),
+    [E_SAMPLE] = {"\1SAMPLE", FBX_EK_NONE, 0, SAMPLE_LAB, 0, 0}};
+#undef ED_
+#undef EC_
+#undef EY_
+/* el motor del lugar m de la pista t (un lugar vacío, por si acaso: el primero de la pista) */
+static unsigned eid(const fg_box_t *b, unsigned t, unsigned m) { unsigned id = b->s.eng[t % 8u][m % FBX_NM]; return id < E_N ? id : DEFMAP[t % 8u][0]; }
+/* su clase (FBX_EK_*) y su modelo dentro de ella en la pista t */
+static unsigned eng_ks(unsigned t, unsigned id, unsigned *sub)
+{
+    if (id != E_SAMPLE) { *sub = ENG[id].sub; return ENG[id].k; }
+    *sub = t < 4 ? DSAMPLE : FGY_SAMPLE;                 /* (FBX_EK_KICK..PERC van en el orden de las pistas 1–4) */
+    return t < 4 ? t : FBX_EK_SYNTH;
+}
+const char *fbx_model_name(const fg_box_t *b, unsigned t, unsigned m) { return ENG[eid(b, t, m)].name; }
+unsigned fbx_model_id(const fg_box_t *b, unsigned t, unsigned m) { return eid(b, t, m); }
+/* el lugar de la pista t que tiene al motor id (o el primero que se elige) */
+static unsigned slot_of(const fg_box_t *b, unsigned t, unsigned id) { for (unsigned m = 0; m < FBX_NM; m++) if (b->s.eng[t][m] == id) return m; return ord_at(t, 0); }
+static unsigned model_ok(const fg_box_t *b, unsigned t, unsigned m)
+{
+    if (m >= FBX_NM || b->s.eng[t][m] >= E_N) return ord_at(t, 0);   /* (#12: cualquier lugar con motor, también en las pistas 1–4) */
+    unsigned g = gone_id(b->s.eng[t][m]);
+    return g != E_NONE ? slot_of(b, t, g) : m;
+}
 /* el banco de sonidos del usuario: los mismos en todos los proyectos (en el FM-1 va a .bss, fuera del pool) */
 static fbx_upre_t UB[FBX_UBANK];
 static uint8_t UBN, ub_dirty;
-#define UB_VER 3u                                        /* 3 (0.9): los sonidos de MUESTRA pasan a SAMPLE */
+#define UB_VER 5u                                        /* 5 (0.11 e): TIPO de DUB con 9 posiciones; 4 (0.10): m es el motor (E_*), no el lugar; 3 (0.9): los sonidos de MUESTRA pasan a SAMPLE */
 static int remap_upre_v4(fbx_upre_t *u);
 
 static const char *const MIXL[4] = {"VOLUMEN", "PANEO", "DELAY", "REVERB"};
-static const char *const FXL[8] = {"DELAY TIEMPO", "DELAY REPITE", "TONO DELAY", "REVERB TAMAÑO", "TONO REVERB", "FILTRO", "SATURACIÓN", "COMPRESIÓN"};
+static const char *const FXL[8] = {"DELAY TIEMPO", "REPETICIONES", "TONO DELAY", "REVERB TAMAÑO", "TONO REVERB", "FILTRO", "SATURACIÓN", "COMPRESIÓN"};
 static const uint8_t FXDEF[8] = {4, 50, 70, 70, 60, 64, 0, 30};
 static const uint8_t FXPAGE[2][4] = {{0, 1, 3, 5}, {2, 4, 6, 7}};
 static const char *const CONDS[12] = {"SIEMPRE", "1:2", "2:2", "1:3", "2:3", "3:3", "1:4", "2:4", "3:4", "4:4", "FILL", "SIN FILL"};
 static const char *const SPEEDS[3] = {"½", "1", "2"};
 static const char *const SHAPES[5] = {"SENO", "TRIÁNGULO", "SIERRA", "CUADRADA", "AZAR"};
 static const char *const SCALEN[8] = {"CROMÁTICA", "MENOR", "MAYOR", "DÓRICA", "FRIGIA", "PENTA MENOR", "PENTA MAYOR", "ÁRABE"};
-static const uint8_t SCALE_N[8] = {12, 7, 7, 7, 7, 5, 5, 7};
-static const uint8_t SCALE_I[8][12] = {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {0, 2, 3, 5, 7, 8, 10}, {0, 2, 4, 5, 7, 9, 11}, {0, 2, 3, 5, 7, 9, 10},
-                                       {0, 1, 3, 5, 7, 8, 10}, {0, 3, 5, 7, 10}, {0, 2, 4, 7, 9}, {0, 1, 4, 5, 7, 8, 11}};
-/* FX de performance, una por blanca: nombre, bits de la mezcla, bits del secuenciador */
-static const struct { const char *name; uint16_t mix; uint8_t seq; } PERF[16] = {
-    {"REPITE 1/4", 0, FG_SEQ_REP4}, {"REPITE 1/8", 0, FG_SEQ_REP8}, {"STUTTER 16", FGP_STUT16, 0}, {"STUTTER 32", FGP_STUT32, 0},
-    {"REVERSA", FGP_REV, 0}, {"MEDIO TIEMPO", FGP_HALF, 0}, {"FRENO", FGP_BRAKE, 0}, {"GATE", FGP_GATE, 0},
-    {"SOLO GRAVES", FGP_LP, 0}, {"SOLO AGUDOS", FGP_HP, 0}, {"BITS", FGP_BITS, 0}, {"ECO", FGP_THROW, 0},
-    {"CONGELA", FGP_FREEZE, 0}, {"SOLO BATERÍA", 0, FG_SEQ_SOLOPERC}, {"SIN BOMBO", 0, FG_SEQ_NOKICK}, {"FILL", 0, 0}};   /* (FILL: FBX_PERF_FILL) */
+#define SCALE_N FG_SCALE_N                    /* (fg_seq.c: el secuenciador acomoda a la escala lo que suena) */
+#define SCALE_I FG_SCALE_I
+/* el catálogo de FX de performance: nombre, bits de la mezcla, bits del secuenciador. Cada blanca tiene uno (FX pág. 5
+ * LUGARES, s.fxsel); de fábrica la blanca i tiene el i. Por filas: los que repiten, el sonido, las notas y el ritmo,
+ * las transiciones; luego los que se suman */
+static const struct { const char *name; uint16_t mix; uint8_t seq; } PERF[FBX_FXC] = {
+    {"REPITE 1/4", 0, FG_SEQ_REP4}, {"REPITE 1/8", 0, FG_SEQ_REP8}, {"REPITE 1/16 T", FGP_STUT16T, 0}, {"REPITE 1/32", FGP_STUT32, 0},
+    {"STUTTER 16", FGP_STUT16, 0}, {"BITS", FGP_BITS, 0}, {"GATE", FGP_GATE, 0}, {"REVERB", FGP_REVW, 0},
+    {"ECO DUB", FGP_DUB, 0}, {"BANDAS", FGP_SBF, 0}, {"AZAR", 0, FG_SEQ_AZAR}, {"BARRIDO", FGP_SWEEP, 0},
+    {"SIN BAJOS", FGP_LOCUT, 0}, {"PHASER", FGP_PHASER, 0}, {"SCATTER", FGP_SCATTER, 0}, {"FILL", 0, 0},   /* (FILL: FBX_PERF_FILL) */
+    {"REPITE 1/2", 0, FG_SEQ_REP2}, {"SIN AGUDOS", FGP_HICUT, 0}};
+const char *fbx_fx_name(unsigned e) { return e < FBX_FXC ? PERF[e].name : ""; }
+unsigned fbx_fx_of(const fg_box_t *b, unsigned i) { unsigned e = i < 16u ? b->s.fxsel[i] : 0u; return e < FBX_FXC ? e : i & 15u; }
+static uint8_t pk_sv[16][2];                  /* K1 y K2 de cada blanca al apretarla: al soltarla regresan (RAM, no pool) */
 static const char *const NOTES[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 static const char *const FMR[9] = {"×.5", "×1", "×1.41", "×2", "×2.76", "×3", "×3.5", "×5.19", "×7.13"};
 static const char *const SHF[4] = {"PLUCK", "BAJO", "LEAD", "PAD"};
@@ -124,29 +157,47 @@ static void catsi(char *d, int v, unsigned cap) { if (v > 0) scat(d, "+", cap); 
 static const char *raw(const char *s) { static char o[24]; o[0] = 1; scpy(o + 1, s, sizeof o - 1u); return o; }
 static uint8_t dev_dirty;                                 /* el idioma cambió: se escribe parado (dev_flush) */
 static uint8_t tip_due;                                   /* el aviso de los gestos (una vez, después del arranque) */
-static int is_synth(unsigned t) { return t >= 4; }
 static fg_track_t *TRK(fg_box_t *b) { return &b->Q.pat[b->s.cur].tr[b->sel]; }
 static uint8_t *P(fg_box_t *b, unsigned t) { return b->s.p[t][b->s.model[t]]; }
 static int held(const fg_box_t *b, unsigned id) { return (b->down >> id) & 1u; }
 static int held_b(const fg_box_t *b, unsigned i) { return (b->bdown >> i) & 1u; }
-static const char *MN(const fg_box_t *b, unsigned t) { return fbx_model_name(t, b->s.model[t]); }
-static int is_samp(const fg_box_t *b, unsigned t) { return b->s.model[t] == (is_synth(t) ? FGY_SAMPLE : DSAMPLE); }
-static const char *PL(const fg_box_t *b, unsigned t, unsigned i)
+static unsigned EID(const fg_box_t *b, unsigned t) { return eid(b, t, b->s.model[t]); }   /* el motor que suena en la pista */
+static const char *MN(const fg_box_t *b, unsigned t) { return ENG[EID(b, t)].name; }
+static int is_samp(const fg_box_t *b, unsigned t) { return EID(b, t) == E_SAMPLE; }
+static const char *PL(const fg_box_t *b, unsigned t, unsigned i) { return i >= 7 ? "AZAR" : ENG[EID(b, t)].lab[i]; }
+/* (#12, fase 4) dónde vive el motor id en el mapa de siempre (DEFMAP): la pista y el lugar, buscando desde la pista t.
+ * De ahí salen su visual, su AZAR y la nota MIDI de su golpe, así suena y se ve igual en la pista que esté */
+static unsigned home_of(unsigned t, unsigned id, unsigned *hm)
 {
-    if (i >= 7) return "AZAR";
-    unsigned m = b->s.model[t], c = CAND[t][m % FBX_NM];
-    if (c == CN_PLACA) return PLAB_D[2][1][i];
-    if (c != CN_OLD) return FGC_LAB[c][i];
-    return is_synth(t) ? PLAB_Y[m % FGY_MODELS][i] : PLAB_D[t][m % 3u][i];
+    for (unsigned k = 0; k < 8u; k++) { unsigned h = (t + k) % 8u; for (unsigned m = 0; m < FBX_NM; m++) if (DEFMAP[h][m] == id) { *hm = m; return h; } }
+    *hm = 0; return t;
+}
+/* el motor toca notas con NOTA en semitonos (relativa), sostiene la tecla y su envolvente tiene sostén: los sintes */
+static int rel_k(unsigned k, unsigned sub) { return k == FBX_EK_SYNTH || (k == FBX_EK_CAND && FGC_ROLE[sub % FGC_N] == FGC_R_SINTE); }
+static int is_rel(const fg_box_t *b, unsigned t) { unsigned sub, k = eng_ks(t, EID(b, t), &sub); return rel_k(k, sub); }
+/* el papel de la pista: notas (teclado cromático, ARP, SOLO BATERÍA la calla) o golpe (NOTE REPEAT). SAMPLE toca notas
+ * en cualquier pista: en las 1–4 sigue siendo el de la percusión, y la nota es su AFINACIÓN (un valor por semitono) */
+static int is_synth(const fg_box_t *b, unsigned t) { return is_rel(b, t) || is_samp(b, t); }
+static int is_dub(const fg_box_t *b, unsigned t) { return EID(b, t) == E_DUB; }
+/* lo que el secuenciador sabe del motor del lugar m (fg_seq.h, kind) */
+static uint8_t seq_kind(const fg_box_t *b, unsigned t, unsigned m)
+{
+    unsigned id = eid(b, t, m), sub, k = eng_ks(t, id, &sub), hm, h = home_of(t, id, &hm), r = rel_k(k, sub);
+    return (uint8_t)((h < 4u ? 2u * h + (hm & 1u) : 8u + (hm < 8u ? hm : 0u)) | (r ? FG_SEQ_REL : 0u) | (r || id == E_SAMPLE ? FG_SEQ_NOTAS : 0u));
 }
 static void note_name(char *d, int midi, unsigned cap) { scpy(d, NOTES[midi % 12], cap); cati(d, midi / 12 - 1, cap); }
-static int midi_of(int v) { return 24 + v * 61 / 128; }
 static int semi_of(int v) { return v * 61 / 128; }
+/* el semitono (0 = C1) que suena en la pista t de un sinte: con NOTA BASE, TRANSPONER y la ESCALA, como fg_seq */
+static int heard(const fg_box_t *b, unsigned t, int s)
+{
+    int x = fg_seq_snap(b->s.scale, ((b->s.transp % 12) + 12) % 12, clampi(s + b->s.transp + (int)b->s.scl2[t][1] - 64, 0, 60));
+    return x > 60 ? x - 12 : x < 0 ? x + 12 : x;
+}
 
 /* ------------------------------------------------------ cola de mensajes --- */
 
 enum { M_PARAM = 1, M_MODEL, M_MIX, M_FX, M_PERF, M_PLAY, M_BPM, M_SWING, M_MUTE, M_FILL, M_QUEUE, M_CHAIN, M_AZAR,
-       M_LFO, M_TRANSP, M_MUTEQ, M_TRIG, M_CHAINSET, M_MIDI, M_NOTEOFF, M_SCL2, M_LFO2, M_ARPCFG, M_ARPKEY, M_PERFK, M_SAMPOFF, M_ARPCFG2, M_MIDI2, M_CC };
+       M_LFO, M_TRANSP, M_MUTEQ, M_TRIG, M_CHAINSET, M_MIDI, M_NOTEOFF, M_SCL2, M_LFO2, M_ARPCFG, M_ARPKEY, M_PERFK, M_SAMPOFF, M_ARPCFG2, M_MIDI2, M_CC, M_ENV, M_GATE, M_DUCK, M_METRO, M_SCALE, M_TOCA };
 static void post(fg_box_t *b, unsigned type, unsigned t, unsigned a, unsigned bb, int32_t v)
 {
     uint16_t w = b->mq_w, n = (uint16_t)((w + 1u) % (sizeof b->mq / sizeof b->mq[0]));
@@ -181,43 +232,127 @@ static void resume_audio(fg_box_t *b) { b->pause_req = 0; }
 
 /* ------------------------------------------------------------- lado audio --- */
 
+/* el lugar de motor m de la pista t: su clase (FBX_EK_*) y su modelo dentro de ella */
+static unsigned eng_k(const fg_box_t *b, unsigned t, unsigned m, unsigned *sub) { return eng_ks(t, eid(b, t, m), sub); }
+/* las perillas que guarda un motor de las clases de antes (todas las de sus modelos); 0 en los nuevos */
+static uint8_t *eng_pp(fbx_eng_t *e, unsigned sub)
+{
+    switch (e->k) {
+    case FBX_EK_KICK: return e->u.kick.p[sub % FGK_MODELS];
+    case FBX_EK_SNARE: return e->u.snare.p[sub % FGS_MODELS];
+    case FBX_EK_METAL: return e->u.metal.p[sub % FGM_MODELS];
+    case FBX_EK_PERC: return e->u.perc.p[sub % FGP_MODELS];
+    case FBX_EK_SYNTH: return e->u.synth.p[sub % FGY_MODELS];
+    default: return 0;
+    }
+}
+static void eng_class(fbx_eng_t *e, unsigned t, unsigned k)
+{
+    switch (k) {
+    case FBX_EK_KICK: fg_kick_init(&e->u.kick); break;
+    case FBX_EK_SNARE: fg_snare_init(&e->u.snare); break;
+    case FBX_EK_METAL: fg_metal_init(&e->u.metal); break;
+    case FBX_EK_PERC: fg_perc_init(&e->u.perc); break;
+    case FBX_EK_SYNTH: fg_synth_init(&e->u.synth, 0, 0); break;
+    default: { static const uint8_t C0[4] = {FGC_IMPACTO, FGC_CAJA909, FGC_METALICO, FGC_PARCHE};   /* (el que había en cada pista) */
+        fg_cand_init(&e->u.cand, t < 4 ? C0[t] : FGC_CUATRO); break; }
+    }
+    e->k = (uint8_t)k;
+}
 static void eng_param(fg_box_t *b, unsigned t, unsigned m, unsigned i, unsigned v)
 {
-    unsigned c = CAND[t][m % FBX_NM];
-    if (c == CN_PLACA) { fg_metal_param(&b->MT2, 1, i, v); return; }
-    if (c != CN_OLD) { fg_cand_param_m(&b->CA[t], c, i, v); return; }
-    switch (t) {
-    case 0: fg_kick_param(&b->K, m, i, v); break;
-    case 1: fg_snare_param(&b->SN, m, i, v); break;
-    case 2: fg_metal_param(&b->MT, m, i, v); break;
-    case 3: fg_perc_param(&b->PC, m, i, v); break;
-    default: fg_synth_param(&b->SY[t - 4], m, i, v);
+    unsigned sub, k = eng_k(b, t, m, &sub);
+    fbx_eng_t *e = &b->E[t];
+    if (k != e->k) return;                               /* (otra clase: el secuenciador la guarda y se le pasa al elegirla) */
+    switch (k) {
+    case FBX_EK_KICK: fg_kick_param(&e->u.kick, sub, i, v); break;
+    case FBX_EK_SNARE: fg_snare_param(&e->u.snare, sub, i, v); break;
+    case FBX_EK_METAL: fg_metal_param(&e->u.metal, sub, i, v); break;
+    case FBX_EK_PERC: fg_perc_param(&e->u.perc, sub, i, v); break;
+    case FBX_EK_SYNTH: fg_synth_param(&e->u.synth, sub, i, v); break;
+    default: fg_cand_param_m(&e->u.cand, sub, i, v);
     }
 }
 static void eng_model(fg_box_t *b, unsigned t, unsigned m)
 {
-    unsigned c0 = CAND[t][b->a_model[t] % FBX_NM];
+    unsigned sub, k = eng_k(b, t, m, &sub);
+    fbx_eng_t *e = &b->E[t];
+    const uint8_t *src = b->Q.pbase[t][m % FBX_NM];       /* (sus perillas: las que tiene el secuenciador) */
     b->a_model[t] = (uint8_t)m;
-    unsigned c = CAND[t][m % FBX_NM];
-    if (c0 != CN_OLD && c0 != CN_PLACA && c0 != c) fg_cand_release(&b->CA[t]);   /* el motor nuevo que sonaba suelta su nota: ya no le llega el fin */
-    if (c == CN_PLACA) { fg_metal_model(&b->MT2, 1); return; }
-    if (c != CN_OLD) { fg_cand_model(&b->CA[t], c, b->Q.pbase[t][m % FBX_NM]); return; }   /* (sus perillas: las que tiene el secuenciador) */
-    switch (t) {
-    case 0: fg_kick_model(&b->K, m); break;
-    case 1: fg_snare_model(&b->SN, m); break;
-    case 2: fg_metal_model(&b->MT, m); break;
-    case 3: fg_perc_model(&b->PC, m); break;
-    default: fg_synth_model(&b->SY[t - 4], m);
+    { uint8_t kd = seq_kind(b, t, m);                    /* (la envolvente: con sostén solo si el motor sostiene notas) */
+      if ((kd ^ b->Q.kind[t]) & FG_SEQ_REL) fg_adsr_set(&b->envk[t], b->envp[t], !(kd & FG_SEQ_REL), FG_SR);
+      b->Q.kind[t] = kd; }
+    if (k == FBX_EK_CAND && e->k == k && e->u.cand.model != sub) fg_cand_release(&e->u.cand);   /* el que sonaba suelta su nota: ya no le llega el fin */
+    if (k != e->k) eng_class(e, t, k);
+    switch (k) {
+    case FBX_EK_KICK: for (unsigned i = 0; i < 8; i++) fg_kick_param(&e->u.kick, sub, i, src[i]); fg_kick_model(&e->u.kick, sub); break;
+    case FBX_EK_SNARE: for (unsigned i = 0; i < 8; i++) fg_snare_param(&e->u.snare, sub, i, src[i]); fg_snare_model(&e->u.snare, sub); break;
+    case FBX_EK_METAL: for (unsigned i = 0; i < 8; i++) fg_metal_param(&e->u.metal, sub, i, src[i]); fg_metal_model(&e->u.metal, sub); break;
+    case FBX_EK_PERC: for (unsigned i = 0; i < 8; i++) fg_perc_param(&e->u.perc, sub, i, src[i]); fg_perc_model(&e->u.perc, sub); break;
+    case FBX_EK_SYNTH: for (unsigned i = 0; i < 8; i++) fg_synth_param(&e->u.synth, sub, i, src[i]); fg_synth_model(&e->u.synth, sub); break;
+    default: fg_cand_model(&e->u.cand, sub, src);
     }
+}
+static void eng_trig(fg_box_t *b, unsigned t, const fg_seq_ev_t *e)
+{
+    fbx_eng_t *g = &b->E[t];
+    unsigned mk = e->mask;
+    if (((mk >> 7) & 1u) && e->lk[7] > 127u && !(g->k == FBX_EK_SYNTH && g->u.synth.model == FGY_DUB)) mk &= ~(1u << 7);   /* (TOCAR: solo DUB) */
+    switch (g->k) {
+    case FBX_EK_KICK: fg_kick_trig(&g->u.kick, e->vel, e->lk, mk); break;
+    case FBX_EK_SNARE: fg_snare_trig(&g->u.snare, e->vel, e->lk, mk); break;
+    case FBX_EK_METAL: fg_metal_trig(&g->u.metal, e->vel, e->lk, mk); break;
+    case FBX_EK_PERC: fg_perc_trig(&g->u.perc, e->vel, e->lk, mk); break;
+    case FBX_EK_SYNTH: fg_synth_trig(&g->u.synth, e->vel, e->lk, mk, (uint32_t)e->len, (e->flags & FG_EVF_MANUAL) ? e->a : 255u); break;
+    case FBX_EK_CAND: {
+        fg_cand_t *c = &g->u.cand;
+        unsigned r = rel_k(g->k, c->model);
+        c->ext = (uint8_t)(r && b->envk[t].on ? 1u | (b->envk[t].rkeep ? 2u : 0u) : 0u);   /* (EDIT pág. 3 manda el volumen: fg_cand) */
+        fg_cand_trig_lk(c, e->vel, r ? (uint32_t)e->len : 1u, e->lk, mk);
+        break; }
+    default: break;
+    }
+    if (g->k != FBX_EK_SYNTH) fg_adsr_trig(&b->envs[t], &b->envk[t]);   /* (los sintes la llevan por voz: fg_synth) */
+}
+static void eng_render(fg_box_t *b, unsigned t, unsigned o, unsigned n)
+{
+    fbx_eng_t *e = &b->E[t];
+    int32_t *out = b->trk[t] + o;
+    uint32_t t0 = fg_now();
+    switch (e->k) {
+    case FBX_EK_KICK: fg_kick_render(&e->u.kick, out, n); break;
+    case FBX_EK_SNARE: fg_snare_render(&e->u.snare, out, n); break;
+    case FBX_EK_METAL: fg_metal_render(&e->u.metal, out, n); break;
+    case FBX_EK_PERC: fg_perc_render(&e->u.perc, out, n); break;
+    case FBX_EK_SYNTH: fg_synth_render(&e->u.synth, out, n); break;
+    case FBX_EK_CAND: fg_cand_render(&e->u.cand, out, n); break;
+    default: break;
+    }
+    if (e->k == FBX_EK_CAND && (e->u.cand.ext & 3u) == 1u && (!b->envk[t].on || b->envk[t].rkeep)) e->u.cand.ext |= 2u;   /* (se apagó: la salida del motor) */
+    if (b->envk[t].on && e->k != FBX_EK_SYNTH) {          /* EDIT pág. 3 de la pista: percusión (ataque y caída) y los nuevos */
+        fg_adsr_t *v = &b->envs[t];
+        if (e->k == FBX_EK_CAND && rel_k(e->k, e->u.cand.model) && !e->u.cand.gated && v->st != FGA_REL) v->st = FGA_REL;
+        int32_t g0 = v->lv;
+        fg_adsr_apply(out, n, g0, fg_adsr_next(&b->envk[t], v, n));
+        if (e->k == FBX_EK_CAND && (e->u.cand.ext & 1u) && v->st == FGA_REL && !v->lv) e->u.cand.on = 0;   /* (la ADSR terminó la nota) */
+    }
+    b->t_acc[t] += fg_now() - t0;
 }
 
 static void note_release(fg_box_t *b, unsigned t, unsigned key)
 {
-    if (t < 4) return;
-    fg_synth_release(&b->SY[t - 4], key);
-    if (CAND[t][b->a_model[t] % FBX_NM] != CN_OLD) fg_cand_release(&b->CA[t]);   /* (los nuevos son de una voz) */
+    fbx_eng_t *e = &b->E[t];
+    if (e->k == FBX_EK_SYNTH) fg_synth_release(&e->u.synth, key);
+    else if (e->k == FBX_EK_CAND) fg_cand_release(&e->u.cand);   /* (los nuevos son de una voz) */
 }
 static void usr_off(fg_sampv_t *v) { if (v->on && v->s >= fg_usr && v->s < fg_usr + FGS_USR) v->on = 0; }
+static void a_play(fg_box_t *b, int on)
+{
+    fg_seq_play(&b->Q, on);
+    if (on) { b->clk_start = b->mclk_out; b->clk_acc = 0; } else { b->clk_stop = b->mclk_out; }
+    b->a_playing = (uint8_t)(on != 0);
+    if (!on) for (int t = 0; t < 8; t++) b->pos[t] = -1;
+}
 static void apply_msg(fg_box_t *b, const fbx_msg_t *m)
 {
     fg_seq_t *q = &b->Q;
@@ -227,18 +362,20 @@ static void apply_msg(fg_box_t *b, const fbx_msg_t *m)
     case M_MIX: fg_mix_strip(&b->MX, m->t, m->a, (unsigned)m->v); if (m->a < 4) fg_seq_mix(q, m->t, m->a, (unsigned)m->v); break;
     case M_SCL2: fg_seq_track2(q, m->t, m->a, (unsigned)m->v); break;
     case M_LFO2: { uint8_t l[4] = {(uint8_t)m->v, (uint8_t)(m->v >> 8), (uint8_t)(m->v >> 16), (uint8_t)(m->v >> 24)}; fg_seq_lfo2(q, m->t, l); break; }
-    case M_ARPCFG: if (m->t >= 4) { fbx_arp_t *a = &b->ar[m->t - 4]; a->cfg[0] = (uint8_t)m->v; a->cfg[1] = (uint8_t)(m->v >> 8); a->cfg[2] = (uint8_t)(m->v >> 16); a->cfg[3] = (uint8_t)(m->v >> 24); a->on = m->a; if (!a->on) a->held = 0; if (!a->on || (!a->cfg[3] && !a->held)) { a->n = 0; a->pos = 0; } } break;
-    case M_ARPKEY: if (m->t >= 4) arp_key(b, m->t - 4, m->a, m->b, m->v != 0); break;
-    case M_ARPCFG2: if (m->t >= 4) { fbx_arp_t *a = &b->ar[m->t - 4]; for (unsigned i = 0; i < 4; i++) a->cfg2[i] = (uint8_t)(m->v >> (8 * i)); } break;
+    case M_ARPCFG: if (m->t < 8u) { fbx_arp_t *a = &b->ar[m->t]; a->cfg[0] = (uint8_t)m->v; a->cfg[1] = (uint8_t)(m->v >> 8); a->cfg[2] = (uint8_t)(m->v >> 16); a->cfg[3] = (uint8_t)(m->v >> 24); a->on = m->a; if (!a->on) a->held = 0; if (!a->on || (!a->cfg[3] && !a->held)) { a->n = 0; a->pos = 0; } } break;
+    case M_ARPKEY: if (m->t < 8u) arp_key(b, m->t, m->a, m->b, m->v != 0); break;
+    case M_ARPCFG2: if (m->t < 8u) { fbx_arp_t *a = &b->ar[m->t]; for (unsigned i = 0; i < 4; i++) a->cfg2[i] = (uint8_t)(m->v >> (8 * i)); } break;
     case M_FX: fg_mix_fx(&b->MX, m->a, (unsigned)m->v); break;
-    case M_PERF: fg_mix_perf(&b->MX, (uint32_t)m->v & 0xFFFFu); fg_seq_perf(q, (uint32_t)m->v >> 16); b->perf_seq = (uint32_t)m->v >> 16; break;
+    case M_PERF: {
+        uint32_t v = (uint32_t)m->v, tr = v >> 24;
+        fg_mix_perf(&b->MX, v & 0xFFFFu); fg_mix_tracks(&b->MX, tr); fg_seq_perf(q, (v >> 16) & 0xFFu, tr); b->perf_seq = (v >> 16) & 0xFFu; break; }
     case M_PERFK: fg_mix_perfk(&b->MX, m->t, m->a, (unsigned)m->v); break;
-    case M_PLAY:
-        fg_seq_play(q, m->v != 0);
-        if (m->v) { b->clk_start = b->mclk_out; b->clk_acc = 0; } else { b->clk_stop = b->mclk_out; }
-        b->a_playing = (uint8_t)(m->v != 0);
-        if (!m->v) for (int t = 0; t < 8; t++) b->pos[t] = -1;
+    case M_PLAY:                                         /* v = 2: con CUENTA (un compás de clics y luego arranca) */
+        b->ci_len = 0;
+        if (m->v == 2 && !q->playing) { b->ci_pos = 0; b->ci_len = (q->sr * 240u + q->bpm / 2u) / q->bpm; break; }
+        a_play(b, m->v != 0);
         break;
+    case M_METRO: b->a_metro = m->a; b->a_mvol = (uint8_t)m->v; break;
     case M_BPM: fg_seq_tempo(q, (unsigned)m->v); fg_mix_tempo(&b->MX, fg_seq_step_samples(q)); break;
     case M_SWING: fg_seq_swing(q, (unsigned)m->v); break;
     case M_MUTE: fg_seq_mutes(q, m->a, m->b, m->v); break;
@@ -248,10 +385,11 @@ static void apply_msg(fg_box_t *b, const fbx_msg_t *m)
     case M_AZAR: q->azar[m->t] = (uint8_t)m->v; break;
     case M_LFO: { uint8_t l[4] = {(uint8_t)m->v, (uint8_t)(m->v >> 8), (uint8_t)(m->v >> 16), (uint8_t)(m->v >> 24)}; fg_seq_lfo(q, m->t, l); break; }
     case M_TRANSP: q->transp = (int8_t)m->v; break;
+    case M_SCALE: q->scale = (uint8_t)(m->v & 7); break;
     case M_MUTEQ: q->muteq = (uint8_t)(m->v != 0); break;
     case M_TRIG: {                                       /* v: tecla | 0x100 si se sostiene hasta M_NOTEOFF */
         uint8_t lk[8]; for (int i = 0; i < 8; i++) lk[i] = FG_NONE; lk[0] = m->b;
-        int hold = (m->v & 0x100) && m->t >= 4;
+        int hold = (m->v & 0x100) && m->t < 8u && (q->kind[m->t] & FG_SEQ_REL);
         fg_seq_audition(q, m->t, m->a, lk, hold ? (unsigned)(m->v & 0xFF) : 255u, hold ? (int32_t)FGY_HOLD : 0);
         break; }
     case M_NOTEOFF:
@@ -273,10 +411,24 @@ static void apply_msg(fg_box_t *b, const fbx_msg_t *m)
         if (b->ck_filt != m->a) { b->ck_filt = m->a; b->ck_src = 0; b->ck_have = 0; b->ck_cnt = 0; }
         if (b->och != m->b) { for (unsigned t = 0; t < 8; t++) note_off(b, t); b->och = m->b; }   /* (lo que sonaba se suelta en su canal) */
         break;
+    case M_ENV: { uint8_t p[4] = {(uint8_t)m->v, (uint8_t)(m->v >> 8), (uint8_t)(m->v >> 16), (uint8_t)((uint32_t)m->v >> 24)};
+        if (m->t < 8u) { fg_copy(b->envp[m->t], p, 4); fg_adsr_set(&b->envk[m->t], p, !(q->kind[m->t] & FG_SEQ_REL), FG_SR); }
+        break; }
+    case M_DUCK: q->kick = (uint8_t)(m->v < 8 ? m->v : 255); fg_mix_ksrc(&b->MX, (unsigned)m->v); break;
+    case M_TOCA: if (m->t < 8u) { b->tocap[m->t][0] = (uint8_t)m->v; b->tocap[m->t][1] = (uint8_t)(m->v >> 8); b->tocap[m->t][2] = (uint8_t)(m->v >> 16); b->tocap[m->t][3] = (uint8_t)((uint32_t)m->v >> 24); } break;
+    case M_GATE: b->g_rate = m->b; fg_mix_gate(&b->MX, m->a, (unsigned)m->v & 127u, (unsigned)m->v >> 8 & 255u); break;
     case M_CC: if (b->mnotes_out) mo_push(b, 0x0Bu | (0xB0u | ochan(b, m->t)) << 8 | (uint32_t)(m->a & 127u) << 16 | (uint32_t)(m->v & 127) << 24); break;
     case M_SAMPOFF:                                       /* la app va a borrar o escribir TUYOS: lo que suene de ahí se calla */
-        for (unsigned k = 0; k < 2u; k++) { usr_off(&b->K.sm[k]); usr_off(&b->SN.sm[k]); usr_off(&b->MT.sm[k]); usr_off(&b->PC.sm[k]); }
-        for (unsigned s = 0; s < 4u; s++) for (unsigned k = 0; k < FGY_VOICES; k++) if (b->SY[s].v[k].model == FGY_SAMPLE) { usr_off(&b->SY[s].v[k].smp); b->SY[s].v[k].on = b->SY[s].v[k].smp.on; }
+        for (unsigned t = 0; t < 8u; t++) {
+            fbx_eng_t *e = &b->E[t];
+            for (unsigned k = 0; k < 2u; k++)
+                if (e->k == FBX_EK_KICK) usr_off(&e->u.kick.sm[k]);
+                else if (e->k == FBX_EK_SNARE) usr_off(&e->u.snare.sm[k]);
+                else if (e->k == FBX_EK_METAL) usr_off(&e->u.metal.sm[k]);
+                else if (e->k == FBX_EK_PERC && e->u.perc.model == FGP_SAMPLE) usr_off(&e->u.perc.sm[k]);
+            if (e->k == FBX_EK_SYNTH)
+                for (unsigned k = 0; k < FGY_VOICES; k++) if (e->u.synth.v[k].model == FGY_SAMPLE) { usr_off(&e->u.synth.v[k].smp); e->u.synth.v[k].on = e->u.synth.v[k].smp.on; }
+        }
         break;
     }
 }
@@ -285,19 +437,8 @@ static void apply_ev(fg_box_t *b, const fg_seq_ev_t *e)
 {
     unsigned t = e->t;
     switch (e->kind) {
-    case FG_EV_TRIG: {
-        unsigned c = CAND[t][b->a_model[t] % FBX_NM];
-        if (c == CN_PLACA) { fg_metal_trig(&b->MT2, e->vel, e->lk, e->mask); break; }
-        if (c != CN_OLD) { fg_cand_trig_lk(&b->CA[t], e->vel, t >= 4 ? (uint32_t)e->len : 1u, e->lk, e->mask); break; }
-        switch (t) {
-        case 0: fg_kick_trig(&b->K, e->vel, e->lk, e->mask); break;
-        case 1: fg_snare_trig(&b->SN, e->vel, e->lk, e->mask); break;
-        case 2: fg_metal_trig(&b->MT, e->vel, e->lk, e->mask); break;
-        case 3: fg_perc_trig(&b->PC, e->vel, e->lk, e->mask); break;
-        default: fg_synth_trig(&b->SY[t - 4], e->vel, e->lk, e->mask, (uint32_t)e->len, (e->flags & FG_EVF_MANUAL) ? e->a : 255u);
-        }
-        break; }
-    case FG_EV_PRE: fg_snare_pre(&b->SN, (uint32_t)e->len); break;
+    case FG_EV_TRIG: eng_trig(b, t, e); break;
+    case FG_EV_PRE: if (b->E[t].k == FBX_EK_SNARE) fg_snare_pre(&b->E[t].u.snare, (uint32_t)e->len); break;
     case FG_EV_PARAM: eng_param(b, t, e->a, e->b, e->v); break;
     case FG_EV_MIX: fg_mix_strip(&b->MX, t, e->b, e->v); break;
     case FG_EV_MUTE:
@@ -308,26 +449,49 @@ static void apply_ev(fg_box_t *b, const fg_seq_ev_t *e)
     }
 }
 
-enum { G_SYNTH, G_DRUM, G_MIX };
-static unsigned group(const fg_seq_ev_t *e)
+/* los grupos del bloque: las pistas del núcleo 1, las del núcleo 0 y la mezcla (después de que los dos terminan). Qué
+ * pista va en qué núcleo lo dice on_c1, que no cambia durante el bloque: cada núcleo toca solo el motor de sus pistas */
+enum { G_C1, G_C0, G_MIX };
+static unsigned group(const fg_box_t *b, const fg_seq_ev_t *e)
 {
     if (e->kind == FG_EV_MIX || e->kind == FG_EV_MUTE) return G_MIX;
-    if (e->kind == FG_EV_TRIG || e->kind == FG_EV_PARAM) return e->t >= 4 ? G_SYNTH : G_DRUM;
-    if (e->kind == FG_EV_PRE) return G_DRUM;
+    if (e->kind == FG_EV_TRIG || e->kind == FG_EV_PARAM || e->kind == FG_EV_PRE) return (b->on_c1 >> (e->t & 7u)) & 1u ? G_C1 : G_C0;
     return 3;
 }
-static void r_drums(fg_box_t *b, unsigned o, unsigned k)
+/* el reparto (#12, fase 3). Por familia: las pistas con un motor que toca notas van al núcleo 1, como siempre. Por la
+ * carga medida: cada 256 bloques (~0.7 s) se prueban los 256 repartos y se queda el que deja más parejos los dos núcleos
+ * antes de la mezcla (la mezcla espera al más lento); solo se cambia si gana más de 1/32 del bloque, así el ruido de la
+ * medida no lo hace brincar. Mover una pista de núcleo no se oye: su motor sigue donde estaba, lo toca el otro */
+static unsigned fam_c1(const fg_box_t *b)
 {
-    fg_kick_render(&b->K, b->trk[0] + o, k);
-    fg_snare_render(&b->SN, b->trk[1] + o, k);
-    fg_metal_render(&b->MT, b->trk[2] + o, k);
-    fg_perc_render(&b->PC, b->trk[3] + o, k);
-    fg_metal_render(&b->MT2, b->trk[3] + o, k);
-    for (unsigned t = 0; t < 4; t++) fg_cand_render(&b->CA[t], b->trk[t] + o, k);   /* (callados si no suenan) */
+    unsigned m = 0;
+    for (unsigned t = 0; t < 8; t++) {
+        const fbx_eng_t *e = &b->E[t];
+        int syn = e->k == FBX_EK_SYNTH || (e->k == FBX_EK_CAND && FGC_ROLE[e->u.cand.model % FGC_N] == FGC_R_SINTE) || (e->k == FBX_EK_NONE && t >= 4);
+        m |= (unsigned)syn << t;
+    }
+    return m;
 }
-static void r_synths(fg_box_t *b, unsigned o, unsigned k)
+static uint32_t plan_cost(const uint32_t *L, uint32_t b0, uint32_t b1, unsigned m)
 {
-    for (unsigned s = 0; s < 4; s++) { fg_synth_render(&b->SY[s], b->trk[4 + s] + o, k); fg_cand_render(&b->CA[4 + s], b->trk[4 + s] + o, k); }
+    for (unsigned t = 0; t < 8; t++) if ((m >> t) & 1u) b1 += L[t]; else b0 += L[t];
+    return b0 > b1 ? b0 : b1;
+}
+static unsigned core_plan(fg_box_t *b)
+{
+    if (b->c1_mode == 2) return ((b->blocks + 1u) * 2654435761u) >> 24;                        /* prueba */
+    if (b->c1_mode == 1 || !b->blk_ticks || !b->c1_set) { b->c1_set = 1; b->c1_blk = b->blocks; return fam_c1(b); }
+    if (b->blocks - b->c1_blk < 256u) return b->on_c1;
+    b->c1_blk = b->blocks;
+    unsigned cur = b->on_c1, best = cur;
+    uint32_t L[8], s0 = 0, s1 = 0;
+    for (unsigned t = 0; t < 8; t++) { L[t] = b->t_trk[t]; if ((cur >> t) & 1u) s1 += L[t]; else s0 += L[t]; }
+    uint32_t b0 = b->t_pre0 > s0 ? b->t_pre0 - s0 : 0, b1 = b->t_pre1 > s1 ? b->t_pre1 - s1 : 0;   /* lo que no es de las pistas */
+    uint32_t cc = plan_cost(L, b0, b1, cur), bc = cc;
+    for (unsigned m = 0; m < 256u; m++) { uint32_t c = plan_cost(L, b0, b1, m); if (c < bc) { bc = c; best = m; } }
+    if (cc - bc <= b->blk_ticks / 32u) return cur;
+    b->c1_moves++;
+    return best;
 }
 static void r_mix(fg_box_t *b, unsigned o, unsigned k)
 {
@@ -337,12 +501,33 @@ static void r_mix(fg_box_t *b, unsigned o, unsigned k)
     fg_mix_tape(&b->MX, b->outl + o, b->outr + o, k);
 }
 static void kit_engines(fg_box_t *b, unsigned g, unsigned p);
+static void kit_track(fg_box_t *b, unsigned t, unsigned p);
+/* una pista en su núcleo: su motor se corta solo en sus propios eventos (y en el cambio de patrón). Así su sonido no
+ * depende de cuándo golpean las otras pistas ni de en qué núcleo quedó: antes se cortaba en los de todo su grupo, y el
+ * control de los motores (que se actualiza por tramo) caía unas muestras distinto según con quién compartía el grupo */
+static void run_track(fg_box_t *b, unsigned t, unsigned n)
+{
+    unsigned o = 0;
+    for (int k = 0; k < b->nev; k++) {
+        const fg_seq_ev_t *e = &b->ev[k];
+        int kit = e->kind == FG_EV_KIT;
+        if (!kit && (e->t != t || (e->kind != FG_EV_TRIG && e->kind != FG_EV_PARAM && e->kind != FG_EV_PRE))) continue;
+        unsigned at = e->at > n ? n : e->at;
+        if (at > o) { eng_render(b, t, o, at - o); o = at; }
+        if (kit) kit_track(b, t, e->a); else apply_ev(b, e);
+    }
+    if (n > o) eng_render(b, t, o, n - o);
+}
+static void run_tracks(fg_box_t *b, unsigned c1, unsigned n)
+{
+    for (unsigned t = 0; t < 8; t++) if (((b->on_c1 >> t) & 1u) == c1) { fg_zero(b->trk[t], n * sizeof(int32_t)); run_track(b, t, n); }
+}
 static void run_group(fg_box_t *b, unsigned g, unsigned n, void (*render)(fg_box_t *, unsigned, unsigned))
 {
     unsigned o = 0;
     for (int k = 0; k < b->nev; k++) {
         int kit = b->ev[k].kind == FG_EV_KIT;                /* (el sonido de un patrón: cada grupo pone lo suyo) */
-        if (!kit && group(&b->ev[k]) != g) continue;
+        if (!kit && group(b, &b->ev[k]) != g) continue;
         unsigned at = b->ev[k].at > n ? n : b->ev[k].at;
         if (at > o) { render(b, o, at - o); o = at; }
         if (kit) kit_engines(b, g, b->ev[k].a); else apply_ev(b, &b->ev[k]);
@@ -354,8 +539,7 @@ static void synth_job(uint32_t n)
 {
     fg_box_t *b = job_box;
     uint32_t t0 = fg_now();
-    for (unsigned t = 4; t < 8; t++) fg_zero(b->trk[t], n * sizeof(int32_t));
-    run_group(b, G_SYNTH, n, r_synths);
+    run_tracks(b, 1u, n);
     b->t_core1 = fg_now() - t0;
 }
 
@@ -427,8 +611,8 @@ static void run_arp(fg_box_t *b, unsigned n)
     } else p1 = p0 + (int32_t)(n * 256u / dt);
     b->aplay = q->playing; b->apos = p1;
     if (p1 <= p0) return;
-    for (unsigned s = 0; s < 4; s++) {
-        fbx_arp_t *a = &b->ar[s];
+    for (unsigned t = 0; t < 8; t++) {
+        fbx_arp_t *a = &b->ar[t];
         if (!a->on || !a->n) continue;
         int32_t P = ARP_P[a->cfg[1] < 6 ? a->cfg[1] : 1];
         uint32_t pct = a->cfg2[0] == 64u ? 100u : 12u + a->cfg2[0] * 176u / 127u;   /* LARGO: 64 = como siempre */
@@ -436,14 +620,14 @@ static void run_arp(fg_box_t *b, unsigned n)
             uint32_t off = (uint32_t)((k * P - p0) * (int32_t)n / (p1 - p0));
             uint8_t lk[8];
             for (int i = 0; i < 8; i++) lk[i] = FG_NONE;
-            if (!a->rep) { a->last = (uint8_t)arp_next(b, a); a->rep = (uint8_t)(a->cfg2[1] + 1u); }   /* REPETIR: cada nota n veces */
+            if (!a->rep) { a->last = (uint8_t)((q->kind[t] & FG_SEQ_NOTAS) ? arp_next(b, a) : a->lks[a->pos++ % a->n]); a->rep = (uint8_t)(a->cfg2[1] + 1u); }   /* (NOTE REPEAT: el golpe tal cual) */   /* REPETIR: cada nota n veces */
             a->rep--;
             lk[0] = a->last;
             unsigned acc = a->cfg2[3] && a->cnt % (a->cfg2[3] + 1u) == 0;   /* ACENTO: la primera de cada 2, 3 o 4 */
             a->cnt++;
             if (a->cfg2[2] < 100u) { b->rng = b->rng * 1664525u + 1013904223u; if ((b->rng >> 8) % 100u >= a->cfg2[2]) continue; }   /* PROBABILIDAD */
-            if (b->rec && q->playing) arp_rec(b, 4 + s, a, (k * P + 128) >> 8, lk[0]);
-            fg_seq_note_at(q, 4 + s, acc ? 127u : a->cfg2[3] ? 90u : 100u, lk, (int32_t)((uint32_t)P * dt * 6u / 2560u * pct / 100u), q->clock + off);
+            if (b->rec && q->playing) arp_rec(b, t, a, (k * P + 128) >> 8, lk[0]);
+            fg_seq_note_at(q, t, acc ? 127u : a->cfg2[3] ? 90u : 100u, lk, (int32_t)((uint32_t)P * dt * 6u / 2560u * pct / 100u), q->clock + off);
         }
     }
 }
@@ -468,12 +652,14 @@ static void note_out(fg_box_t *b, const fg_seq_ev_t *e)
 {
     unsigned t = e->t, note;
     uint8_t p[8];
-    if (t < 4) note = DRUM_NOTE[t];
-    else { fg_seq_params(&b->Q, t, e->mask, e->lk, p); note = (unsigned)(24 + p[0] * 61 / 128); }
+    unsigned kd = b->Q.kind[t], az = kd & FG_SEQ_AZ;     /* (golpe: la nota de la pista donde vive su motor) */
+    if (kd & FG_SEQ_REL) { fg_seq_params(&b->Q, t, e->mask, e->lk, p); note = (unsigned)(24 + p[0] * 61 / 128); }
+    else if (kd & FG_SEQ_NOTAS) { fg_seq_params(&b->Q, t, e->mask, e->lk, p); note = (unsigned)clampi(60 + (int)p[0] - 64, 36, 84); }   /* SAMPLE: su AFINACIÓN */
+    else note = DRUM_NOTE[az < 8u ? az >> 1 : 0];
     note_off(b, t);
     mo_push(b, 0x09u | (0x90u | ochan(b, t)) << 8 | note << 16 | (uint32_t)(e->vel ? e->vel : 1u) << 24);
     b->off_note[t] = (uint8_t)note;
-    b->off_left[t] = t < 4 ? 4410 : (e->len > 64 ? e->len : 64);
+    b->off_left[t] = !(kd & FG_SEQ_REL) ? 4410 : (e->len > 64 ? e->len : 64);
 }
 int fg_box_midi_out(fg_box_t *b, uint32_t *pkt)
 {
@@ -541,16 +727,77 @@ void fg_box_clock(fg_box_t *b, uint8_t c, uint32_t age, unsigned src)
     b->ck_err = e; b->ck_fix++;
 }
 
+/* el gate con patrones: dónde va al empezar este bloque. Tocando, amarrado a los ticks del secuenciador (el paso 1 del
+ * gate cae en el arranque, como un paso del patrón); parado, sigue solo a tempo. Un paso del gate en ticks de 1/32, Q16:
+ * 1/8 1/16 1/32 y sus tresillos. 128 ticks caben justo en un número entero de vueltas de 16 pasos en los seis */
+static const uint32_t GATE_T[6] = {4u << 16, 2u << 16, 1u << 16, 174763u, 87381u, 43691u};
+static void beat_clock(fg_box_t *b, unsigned n)           /* el gate, el BOMBEO, el BARRIDO y el PHASER, amarrados al secuenciador */
+{
+    fg_seq_t *q = &b->Q;
+    uint32_t st = GATE_T[b->g_rate < 6u ? b->g_rate : 1u], dt = (q->dt_q[0] + q->dt_q[1]) / 2u;
+    if (!dt) return;
+    /* (todo en 32 bits: el aparato no trae la división de 64. dt son muestras enteras por tick) */
+    int32_t pos = -1;
+    if (q->playing) {
+        uint32_t T = q->tick, d = q->dt_q[((T - 1u) >> 1) & 1u];
+        int32_t r = (int32_t)(q->tickS - (q->clock - n));    /* muestras hasta el siguiente tick */
+        uint32_t ra = (uint32_t)(r < 0 ? -r : r); if (ra > 4u * dt) ra = 4u * dt;
+        int32_t back = (int32_t)((ra << 16) / (d ? d : dt));
+        pos = (int32_t)((T % 128u) << 16) - (r < 0 ? -back : back);   /* ticks Q16 */
+        while (pos < 0) pos += 128 << 16;
+    }
+    if (b->MX.gon) {
+        uint32_t inc = 0xFFFFFFFFu / ((st >> 8) * dt);    /* ≈ 2^40 / (st·dt): un paso del gate son 2^24 */
+        if (pos < 0) fg_mix_gate_pos(&b->MX, FG_GATE_FREE, inc);
+        else { uint32_t whole = (uint32_t)pos / st, rem = (uint32_t)pos % st; fg_mix_gate_pos(&b->MX, (whole % 16u) << 24 | ((rem << 13) / (st >> 3)) << 8, inc); }
+    }
+    if (b->MX.perf || b->perf_seq)                       /* un tiempo son 8 ticks: la fase de dos compases en Q32 */
+        fg_mix_beat(&b->MX, pos < 0 ? FG_GATE_FREE : ((uint32_t)pos % (64u << 16)) << 10, 0xFFFFFFFFu / (64u * dt));   /* (8 tiempos: 64 ticks) */
+}
+/* el tick que sonó dentro de este bloque (después de fg_seq_process) y en qué muestra */
+static int tick_in(const fg_box_t *b, unsigned n, uint32_t *T, unsigned *off)
+{
+    const fg_seq_t *q = &b->Q;
+    if (!q->playing || !q->tick) return 0;
+    uint32_t t = q->tick - 1u;
+    int32_t r = (int32_t)(q->tickS - (q->clock - n)) - (int32_t)q->dt_q[(t >> 1) & 1u];
+    if (r < 0 || r >= (int32_t)n) return 0;
+    *T = t; *off = (unsigned)r;
+    return 1;
+}
+/* el clic del metrónomo: un seno corto (2 kHz en el 1, 1 kHz en los demás) que se apaga en ~20 ms */
+static void click_at(fg_box_t *b, unsigned acc)
+{
+    b->mt_ph = 0; b->mt_inc = fg_inc((acc ? 2000u : 1000u) << 8);
+    b->mt_amp = (int32_t)(acc ? 22000 : 14000) * b->a_mvol / 127;
+}
+static void click_render(fg_box_t *b, int32_t *l, int32_t *r, unsigned o, unsigned n)
+{
+    for (unsigned i = o; i < n && b->mt_amp > 8; i++) {
+        int32_t v = fg_mul15(fg_sin(b->mt_ph), b->mt_amp);
+        l[i] += v; r[i] += v;
+        b->mt_ph += b->mt_inc; b->mt_amp -= (b->mt_amp >> 8) + 1;
+    }
+}
+
 /* lo que la interfaz ve de cada golpe: para los visuales */
 static void push_hit(fg_box_t *b, const fg_seq_ev_t *e)
 {
     uint16_t w = b->hq_w, n = (uint16_t)((w + 1u) % (sizeof b->hq / sizeof b->hq[0]));
     if (n == b->hq_r) return;
     fbx_hit_t *h = &b->hq[w];
-    h->t = e->t; h->m = b->Q.model[e->t]; h->vel = e->vel;
+    { unsigned hm, ht = home_of(e->t, eid(b, e->t, b->Q.model[e->t]), &hm); h->t = (uint8_t)(e->t | (ht < 4u ? ht : 4u) << 4); h->m = (uint8_t)hm; }
+    h->vel = e->vel;
     fg_seq_params(&b->Q, e->t, e->mask, e->lk, h->p);
     __asm__ volatile("" ::: "memory");
     b->hq_w = n;
+}
+
+/* interfaz: un golpe para los visuales con el sonido de la pista (el reposo y el arranque) */
+static void vis_hit(fg_box_t *b, unsigned t, unsigned vel, uint32_t now)
+{
+    unsigned hm, ht = home_of(t, EID(b, t), &hm);
+    fg_vis_hit(&b->vis, t, ht < 4u ? ht : 4u, hm, vel, P(b, t), now);
 }
 
 void fg_box_audio(fg_box_t *b, int32_t *out, unsigned n)
@@ -570,15 +817,31 @@ void fg_box_audio(fg_box_t *b, int32_t *out, unsigned n)
     run_arp(b, n);
     {                                                    /* el eco de DUB, el LAVADO de TEXTURA y el tempo de los sintes */
         int owner = -1;
-        for (unsigned s = 0; s < 4; s++) {
-            fg_synth_t *y = &b->SY[s];
-            if (owner < 0 && y->model == FGY_DUB) owner = (int)s;
-            y->eco = (int)s == owner ? &b->eco : 0;
+        for (unsigned t = 0; t < 8; t++) {
+            if (b->E[t].k != FBX_EK_SYNTH) { fg_mix_xrev(&b->MX, t, 0); continue; }
+            fg_synth_t *y = &b->E[t].u.synth;
+            if (owner < 0 && y->model == FGY_DUB) owner = (int)t;
+            y->eco = (int)t == owner ? &b->eco : 0;
             y->step = fg_seq_step_samples(&b->Q);
-            fg_mix_xrev(&b->MX, 4 + s, y->xrev);
+            y->env = &b->envk[t];
+            fg_synth_toca(y, b->tocap[t]); fg_synth_scale(y, b->Q.scale, b->Q.transp);   /* (DUB: TOCAR y DE LA ESCALA) */
+            fg_mix_xrev(&b->MX, t, y->xrev);
         }
     }
+    unsigned ck_o = n, ck_acc = 0;                       /* un clic en este bloque (n: ninguno) */
+    if (b->ci_len) {                                     /* la CUENTA: 4 clics y arranca en el siguiente 1 */
+        uint32_t beat = b->ci_len / 4u;
+        for (unsigned k = 0; k < 4u; k++) { uint32_t at = k * beat; if (at >= b->ci_pos && at < b->ci_pos + n) { ck_o = at - b->ci_pos; ck_acc = k == 0; } }
+        b->ci_pos += n;
+        if (b->ci_pos + 64u + n / 2u >= b->ci_len) { b->ci_len = 0; a_play(b, 1); }   /* (el primer tick cae 64 muestras después) */
+    }
     b->nev = fg_seq_process(&b->Q, n, b->ev, (int)(sizeof b->ev / sizeof b->ev[0]));
+    {
+        uint32_t T; unsigned off;
+        if (tick_in(b, n, &T, &off)) {
+            if (b->a_metro && T % 8u == 0) { ck_o = off; ck_acc = T % 32u == 0; }
+        }
+    }
     for (int k = 0; k < b->nev; k++) {
         const fg_seq_ev_t *e = &b->ev[k];
         if (e->kind == FG_EV_STEP) b->pos[e->t] = e->s;
@@ -590,16 +853,20 @@ void fg_box_audio(fg_box_t *b, int32_t *out, unsigned n)
     }
     for (unsigned t = 0; t < 8; t++)                     /* las notas que ya duraron lo suyo */
         if (b->off_note[t] && (b->off_left[t] -= (int32_t)n) <= 0) note_off(b, t);
+    if (b->MX.gon || b->MX.perf || b->perf_seq) beat_clock(b, n);
     job_box = b;
+    b->on_c1 = (uint8_t)core_plan(b);
     int on1 = fg_core1_run(synth_job, n);
-    for (unsigned t = 0; t < 4; t++) fg_zero(b->trk[t], n * sizeof(int32_t));
     for (unsigned i = 0; i < n; i++) { b->outl[i] = 0; b->outr[i] = 0; }
-    run_group(b, G_DRUM, n, r_drums);
+    run_tracks(b, 0u, n);
     uint32_t tw = fg_now();
+    b->t_pre0 += (int32_t)((tw - start) - b->t_pre0) >> 6;
     if (on1) { if (fg_core1_wait() < 0) synth_job(n); }
     else synth_job(n);
     b->t_wait = on1 ? fg_now() - tw : 0;
     run_group(b, G_MIX, n, r_mix);
+    if (b->mt_amp > 8) click_render(b, b->outl, b->outr, 0, ck_o);
+    if (ck_o < n) { click_at(b, ck_acc); click_render(b, b->outl, b->outr, ck_o, n); }
     for (unsigned i = 0; i < n; i++) { out[2 * i] = fg_clamp16(b->outl[i]); out[2 * i + 1] = fg_clamp16(b->outr[i]); }
     for (unsigned k = 0; k < b->n_noff; k++) note_release(b, b->noff[k][0], b->noff[k][1]);
     b->n_noff = 0;
@@ -616,12 +883,18 @@ void fg_box_audio(fg_box_t *b, int32_t *out, unsigned n)
     if (b->t_core0 > b->t_core0_max) b->t_core0_max = b->t_core0;
     if (b->t_core1 > b->t_core1_max) b->t_core1_max = b->t_core1;
     b->t_avg += (int32_t)(tot - b->t_avg) >> 6;              /* promedio de ~64 bloques */
+    for (unsigned t = 0; t < 8; t++) {                       /* cada pista */
+        b->t_trk[t] += (int32_t)(b->t_acc[t] - b->t_trk[t]) >> 6;
+        if (b->t_acc[t] > b->t_trk_max[t]) b->t_trk_max[t] = b->t_acc[t];
+        b->t_acc[t] = 0;
+    }
+    b->t_pre1 += (int32_t)(b->t_core1 - b->t_pre1) >> 6;
     if (b->blk_ticks) {                                      /* polifonía: el núcleo de los sintes manda cuántas voces caben */
         uint32_t c1 = tot * 100u / b->blk_ticks;              /* el bloque entero: los sintes, la percusión y la mezcla que los espera */
         if (!b->maxv) b->maxv = FGY_VOICES;
         if (c1 > 78u && b->maxv > 1u && b->blocks - b->v_blk > 4u) { b->maxv--; b->v_blk = b->blocks; }        /* ~12 ms */
         else if (c1 < 52u && b->maxv < FGY_VOICES && b->blocks - b->v_blk > 344u) { b->maxv++; b->v_blk = b->blocks; }   /* ~1 s */
-        for (unsigned s = 0; s < 4; s++) { b->SY[s].maxv = b->maxv; fg_synth_limit(&b->SY[s], b->maxv); }
+        for (unsigned t = 0; t < 8; t++) if (b->E[t].k == FBX_EK_SYNTH) { b->E[t].u.synth.maxv = b->maxv; fg_synth_limit(&b->E[t].u.synth, b->maxv); }
     }
     b->t_n++;
 }
@@ -650,7 +923,7 @@ static uint32_t ov_end(const fg_box_t *b, unsigned kind)
 static void show_ov(fg_box_t *b, const char *label, const char *value, int bar)
 {
     scpy(b->ov.label, label, sizeof b->ov.label); scpy(b->ov.value, value, sizeof b->ov.value);
-    b->ov.bar = (int16_t)bar; b->ov.until = ov_end(b, 0);
+    b->ov.bar = (int16_t)bar; b->ov.until = ov_end(b, 0); b->ov.pat = -1; b->ov.ghost = -1;
     b->names_until = 0; b->big_until = 0;
 }
 static void show_big(fg_box_t *b) { b->big_until = ov_end(b, 2); b->ov.until = 0; b->names_until = 0; }
@@ -662,12 +935,16 @@ static void mark(fg_box_t *b)
     kit_take(&b->s, &b->kit[b->s.cur]); b->kit_own |= (uint16_t)(1u << b->s.cur);   /* (lo que se edita es del patrón que se ve) */
 }
 
-static int fill_on(const fg_box_t *b) { return (b->perf >> FBX_PERF_FILL) & 1u; }
+static int fill_on(const fg_box_t *b)
+{
+    for (unsigned i = 0; i < 16u; i++) if (((b->perf >> i) & 1u) && fbx_fx_of(b, i) == FBX_PERF_FILL) return 1;
+    return 0;
+}
 static void send_perf(fg_box_t *b)
 {
     uint32_t mix = 0, seq = 0;
-    for (int i = 0; i < 16; i++) if ((b->perf >> i) & 1u) { mix |= PERF[i].mix; seq |= PERF[i].seq; }
-    post(b, M_PERF, 0, 0, 0, (int32_t)(mix | seq << 16));
+    for (unsigned i = 0; i < 16u; i++) if ((b->perf >> i) & 1u) { mix |= PERF[fbx_fx_of(b, i)].mix; seq |= PERF[fbx_fx_of(b, i)].seq; }
+    post(b, M_PERF, 0, 0, 0, (int32_t)(mix | seq << 16 | (uint32_t)b->fxtr << 24));   /* (arriba: las pistas que los reciben) */
     post(b, M_FILL, 0, 0, 0, fill_on(b));
 }
 static void send_lfo(fg_box_t *b, unsigned t)
@@ -683,12 +960,29 @@ static void send_lfo2(fg_box_t *b, unsigned t)
 static void send_arp(fg_box_t *b, unsigned t)
 {
     const uint8_t *a = b->s.arp[t];
-    if (t < 4) return;
+    if (t >= 8u) return;
     post(b, M_ARPCFG, t, (b->s.arp_on >> t) & 1u, 0, (int32_t)(a[0] | a[1] << 8 | a[2] << 16 | (uint32_t)a[3] << 24));
     a = b->s.arp2[t];
     post(b, M_ARPCFG2, t, 0, 0, (int32_t)(a[0] | a[1] << 8 | a[2] << 16 | (uint32_t)a[3] << 24));
 }
 static void send_param(fg_box_t *b, unsigned t, unsigned m, unsigned i) { post(b, M_PARAM, t, m, i, b->s.p[t][m][i]); }
+static void send_env(fg_box_t *b, unsigned t)
+{
+    const uint8_t *e = b->s.env[t];
+    post(b, M_ENV, t, 0, 0, (int32_t)(e[0] | e[1] << 8 | e[2] << 16 | (uint32_t)e[3] << 24));
+}
+static void send_toca(fg_box_t *b, unsigned t)
+{
+    const uint8_t *e = b->s.toca[t];
+    post(b, M_TOCA, t, 0, 0, (int32_t)(e[0] | e[1] << 8 | e[2] << 16 | (uint32_t)e[3] << 24));
+}
+/* GATE PISTAS: TODAS, SIN BOMBO (todas menos la 1), BATERÍA (1–4), SINTES (5–8) */
+static const uint8_t GATE_MASK[4] = {0xFF, 0xFE, 0x0F, 0xF0};
+static void send_gate(fg_box_t *b)
+{
+    const uint8_t *g = b->s.gate;
+    post(b, M_GATE, 0, g[0], g[1], (int32_t)(g[2] | GATE_MASK[g[3] & 3u] << 8));
+}
 static void send_mutes(fg_box_t *b, int now) { post(b, M_MUTE, 0, b->has_pend ? b->pend : b->mute, b->solo, now); }
 static void send_midi_cfg(fg_box_t *b) { post(b, M_MIDI, 0, b->s.reloj >> 1 & 1u, (b->s.mnotes & 2u) != 0, b->s.reloj & 1u); }
 /* GLO pág. 3 (del aparato): la ENTRADA y el canal de salida de la pista 1 (con PISTA ELEGIDA, lo que sale va en 1..8) */
@@ -738,7 +1032,7 @@ static void push_all(fg_box_t *b)
 {
     fbx_msg_t m;
     for (unsigned t = 0; t < 8; t++) {
-        for (unsigned md = 0; md < NSTORE[t]; md++)
+        for (unsigned md = 0; md < FBX_NM; md++) if (md < NSTORE[t] || b->s.eng[t][md] < E_N)
             for (unsigned i = 0; i < 8; i++) { m.type = M_PARAM; m.t = (uint8_t)t; m.a = (uint8_t)md; m.b = (uint8_t)i; m.v = b->s.p[t][md][i]; apply_msg(b, &m); }
         m.type = M_MODEL; m.t = (uint8_t)t; m.a = b->s.model[t]; apply_msg(b, &m);
         for (unsigned i = 0; i < 4; i++) { m.type = M_MIX; m.t = (uint8_t)t; m.a = (uint8_t)i; m.v = b->s.mix[t][i]; apply_msg(b, &m); }
@@ -747,12 +1041,16 @@ static void push_all(fg_box_t *b)
         fg_seq_lfo2(&b->Q, t, b->s.lfo2[t]);
         for (unsigned i = 0; i < 4; i++) fg_mix_strip(&b->MX, t, 4 + i, b->s.mix2[t][i]);
         for (unsigned i = 1; i < 4; i++) fg_seq_track2(&b->Q, t, i, b->s.scl2[t][i]);
-        if (t >= 4) { fbx_arp_t *a = &b->ar[t - 4]; fg_copy(a->cfg, b->s.arp[t], 4); fg_copy(a->cfg2, b->s.arp2[t], 4); a->on = (b->s.arp_on >> t) & 1u; a->n = 0; a->rep = 0; }
+        { fbx_arp_t *a = &b->ar[t]; fg_copy(a->cfg, b->s.arp[t], 4); fg_copy(a->cfg2, b->s.arp2[t], 4); a->on = (b->s.arp_on >> t) & 1u; a->n = 0; a->rep = 0; }
+        fg_copy(b->envp[t], b->s.env[t], 4); fg_adsr_set(&b->envk[t], b->s.env[t], !(b->Q.kind[t] & FG_SEQ_REL), FG_SR);
+        fg_copy(b->tocap[t], b->s.toca[t], 4);
     }
+    b->Q.kick = b->s.duck_src < 8u ? b->s.duck_src : 255u; fg_mix_ksrc(&b->MX, b->s.duck_src);
+    { const uint8_t *g = b->s.gate; b->g_rate = g[1]; fg_mix_gate(&b->MX, g[0], g[2], GATE_MASK[g[3] & 3u]); }
     for (unsigned i = 0; i < 8; i++) fg_mix_fx(&b->MX, i, b->s.fx[i]);
     fg_seq_tempo(&b->Q, b->s.bpm); fg_mix_tempo(&b->MX, fg_seq_step_samples(&b->Q));
     fg_seq_swing(&b->Q, b->s.swing);
-    b->Q.transp = b->s.transp; b->Q.muteq = b->s.muteq;
+    b->Q.transp = b->s.transp; b->Q.scale = b->s.scale & 7u; b->Q.muteq = b->s.muteq;
     b->Q.cur = b->s.cur;
     b->mclk_out = b->s.reloj >> 1 & 1u; b->mnotes_out = (b->s.mnotes & 2u) != 0; b->ck_in = b->s.reloj & 1u;
 }
@@ -781,21 +1079,31 @@ static void seed_pattern(fg_pattern_t *p)
 }
 
 /* INICIAL: los valores de cada motor al encender (los motores se mueven después, así que se copian al iniciar) */
-static uint8_t DEF_P[8][FBX_NM8][8];                     /* (los nuevos no: sus de fábrica son FGC_DEF) */
-static const uint8_t *defp(unsigned t, unsigned m) { unsigned c = CAND[t][m % FBX_NM]; return c < FGC_N ? FGC_DEF[c] : DEF_P[t][m % FBX_NM8]; }
+static uint8_t DEF_E[E_N][8], DEF_S[FBX_EK_CAND][8];     /* (los nuevos no: sus de fábrica son FGC_DEF). DEF_S: SAMPLE en cada clase */
+static const uint8_t *defe(unsigned t, unsigned id) { unsigned sub, k = eng_ks(t, id, &sub); return k == FBX_EK_CAND ? FGC_DEF[sub] : id == E_SAMPLE ? DEF_S[k] : DEF_E[id]; }
+static const uint8_t *defp(const fg_box_t *b, unsigned t, unsigned m) { return defe(t, eid(b, t, m)); }
 
+/* la perilla que tiene el motor (si es de otra clase que la que suena, la del secuenciador) */
 static uint8_t engine_p(fg_box_t *b, unsigned t, unsigned m, unsigned i)
 {
-    unsigned c = CAND[t][m % FBX_NM];
-    if (c == CN_PLACA) return b->MT2.p[1][i];
-    if (c != CN_OLD) return b->CA[t].model == c && b->a_model[t] == m ? b->CA[t].ep[i] : b->Q.pbase[t][m % FBX_NM][i];
-    switch (t) {
-    case 0: return b->K.p[m][i];
-    case 1: return b->SN.p[m][i];
-    case 2: return b->MT.p[m][i];
-    case 3: return b->PC.p[m][i];
-    default: return b->SY[t - 4].p[m][i];
+    unsigned sub, k = eng_k(b, t, m, &sub);
+    fbx_eng_t *e = &b->E[t];
+    if (k != e->k) return b->Q.pbase[t][m % FBX_NM][i];
+    if (k == FBX_EK_CAND) return e->u.cand.model == sub && b->a_model[t] == m ? e->u.cand.ep[i] : b->Q.pbase[t][m % FBX_NM][i];
+    return eng_pp(e, sub)[i];
+}
+/* INICIAL de los de antes: lo que tiene cada clase al iniciarse (se arma una vez, en el lugar de la pista 1) */
+static void def_init(fg_box_t *b)
+{
+    fbx_eng_t *e = &b->E[0];
+    for (unsigned id = 0; id < E_N; id++) {
+        unsigned k = ENG[id].k;
+        if (k >= FBX_EK_CAND) continue;
+        eng_class(e, 0, k);
+        fg_copy(DEF_E[id], eng_pp(e, ENG[id].sub), 8);
     }
+    for (unsigned k = 0; k < FBX_EK_CAND; k++) { eng_class(e, 0, k); fg_copy(DEF_S[k], eng_pp(e, k == FBX_EK_SYNTH ? FGY_SAMPLE : DSAMPLE), 8); }
+    for (unsigned t = 0; t < 8; t++) b->E[t].k = FBX_EK_NONE;   /* (el de verdad lo pone push_all) */
 }
 
 /* ---- el sonido de cada patrón (fbx_kit_t) ---- */
@@ -807,6 +1115,9 @@ static void kit_take(const fbx_song_t *s, fbx_kit_t *k)       /* de la canción 
     fg_copy(k->mix, s->mix, 32); fg_copy(k->mix2, s->mix2, 32); fg_copy(k->lfo, s->lfo, 32); fg_copy(k->lfo2, s->lfo2, 32);
     fg_copy(k->scl2, s->scl2, 32); fg_copy(k->azar, s->azar, 8);
     fg_copy(k->arp, s->arp[4], 16); fg_copy(k->arp2, s->arp2[4], 16); k->arp_on = s->arp_on;
+    fg_copy(k->arpd, s->arp[0], 16); fg_copy(k->arpd2, s->arp2[0], 16);
+    fg_copy(k->env, s->env, 32);
+    fg_copy(k->toca, s->toca, 32);
 }
 static void kit_put(fbx_song_t *s, const fbx_kit_t *k)        /* y de regreso */
 {
@@ -815,6 +1126,9 @@ static void kit_put(fbx_song_t *s, const fbx_kit_t *k)        /* y de regreso */
     fg_copy(s->mix, k->mix, 32); fg_copy(s->mix2, k->mix2, 32); fg_copy(s->lfo, k->lfo, 32); fg_copy(s->lfo2, k->lfo2, 32);
     fg_copy(s->scl2, k->scl2, 32); fg_copy(s->azar, k->azar, 8);
     fg_copy(s->arp[4], k->arp, 16); fg_copy(s->arp2[4], k->arp2, 16); s->arp_on = k->arp_on;
+    fg_copy(s->arp[0], k->arpd, 16); fg_copy(s->arp2[0], k->arpd2, 16);
+    fg_copy(s->env, k->env, 32);
+    fg_copy(s->toca, k->toca, 32);
 }
 /* audio: el secuenciador entra al patrón p (su on_kit, antes de los primeros pasos): lo que él sabe del sonido */
 static void kit_seq(void *ctx, unsigned p)
@@ -825,6 +1139,7 @@ static void kit_seq(void *ctx, unsigned p)
     for (unsigned t = 0; t < 8; t++) {
         unsigned m = k->model[t];
         if (q->model[t] != m) fg_seq_model(q, t, m);
+        q->kind[t] = seq_kind(b, t, m);
         for (unsigned i = 0; i < 8; i++) if (q->pbase[t][m][i] != k->kp[t][i]) fg_seq_param(q, t, m, i, k->kp[t][i]);
         for (unsigned i = 0; i < 4; i++) fg_seq_mix(q, t, i, k->mix[t][i]);
         if (!same(q->lfo[t], k->lfo[t], 4)) fg_seq_lfo(q, t, k->lfo[t]);
@@ -841,28 +1156,33 @@ static void kit_engines(fg_box_t *b, unsigned g, unsigned p)
     const fbx_kit_t *k = &b->kit[p % FBX_NP];
     if (g == G_MIX) {
         for (unsigned t = 0; t < 8; t++) for (unsigned i = 0; i < 4; i++) { fg_mix_strip(&b->MX, t, i, k->mix[t][i]); fg_mix_strip(&b->MX, t, 4 + i, k->mix2[t][i]); }
-        for (unsigned s = 0; s < 4; s++) {
-            fbx_arp_t *a = &b->ar[s];
-            fg_copy(a->cfg, k->arp[s], 4); fg_copy(a->cfg2, k->arp2[s], 4);
-            a->on = (k->arp_on >> (4 + s)) & 1u;
+        for (unsigned t = 0; t < 8; t++) {               /* (el de las pistas 1–4 va en arpd: v10) */
+            fbx_arp_t *a = &b->ar[t];
+            fg_copy(a->cfg, t < 4 ? k->arpd[t] : k->arp[t - 4], 4); fg_copy(a->cfg2, t < 4 ? k->arpd2[t] : k->arp2[t - 4], 4);
+            a->on = (k->arp_on >> t) & 1u;
             if (!a->on) a->held = 0;
             if (!a->on || (!a->cfg[3] && !a->held)) { a->n = 0; a->pos = 0; a->rep = 0; }
         }
         return;
     }
-    if (g != G_DRUM && g != G_SYNTH) return;
-    for (unsigned t = g == G_DRUM ? 0u : 4u, e = t + 4u; t < e; t++) {
-        unsigned m = k->model[t];
-        if (b->a_model[t] != m) eng_model(b, t, m);
-        for (unsigned i = 0; i < 8; i++) if (engine_p(b, t, m, i) != k->kp[t][i]) eng_param(b, t, m, i, k->kp[t][i]);
-    }
+    if (g != G_C0 && g != G_C1) return;
+    for (unsigned t = 0; t < 8; t++) if (((b->on_c1 >> t) & 1u) == (g == G_C1)) kit_track(b, t, p);
+}
+static void kit_track(fg_box_t *b, unsigned t, unsigned p)
+{
+    const fbx_kit_t *k = &b->kit[p % FBX_NP];
+    unsigned m = k->model[t];
+    if (b->a_model[t] != m) eng_model(b, t, m);
+    for (unsigned i = 0; i < 8; i++) if (engine_p(b, t, m, i) != k->kp[t][i]) eng_param(b, t, m, i, k->kp[t][i]);
+    if (!same(b->envp[t], k->env[t], 4)) { fg_copy(b->envp[t], k->env[t], 4); fg_adsr_set(&b->envk[t], k->env[t], !(b->Q.kind[t] & FG_SEQ_REL), FG_SR); }   /* (solo su núcleo la lee) */
+    fg_copy(b->tocap[t], k->toca[t], 4);
 }
 /* interfaz: el sonido del patrón que se ve, ya, sin esperar al compás (pegar un patrón encima del que suena) */
 static void kit_now(fg_box_t *b)
 {
     pause_audio(b);
     kit_seq(b, b->s.cur);
-    kit_engines(b, G_DRUM, b->s.cur); kit_engines(b, G_SYNTH, b->s.cur); kit_engines(b, G_MIX, b->s.cur);
+    kit_engines(b, G_C0, b->s.cur); kit_engines(b, G_C1, b->s.cur); kit_engines(b, G_MIX, b->s.cur);
     resume_audio(b);
 }
 static int pat_used(const fg_box_t *b, unsigned p)
@@ -870,11 +1190,31 @@ static int pat_used(const fg_box_t *b, unsigned p)
     for (unsigned t = 0; t < 8; t++) for (unsigned s = 0; s < FG_SEQ_NS; s++) if (b->Q.pat[p].tr[t].st[s].v) return 1;
     return 0;
 }
-/* un patrón vacío y sin sonido propio empieza con el sonido del que suena */
+/* un patrón vacío y sin sonido propio empieza inicializado: los motores de siempre con sus perillas de fábrica, la mezcla,
+ * los LFO, el ARP y la envolvente como en un proyecto nuevo (no hereda el sonido del que suena: para eso, COPIAR / PEGAR) */
+static const uint8_t M0[8] = {0, 0, 0, 0, FGY_ACIDO, FGY_SH, FGY_FM, 11};   /* (11: TABLA) */
+static const uint8_t MIX0[8][4] = {{105, 64, 0, 0}, {95, 64, 0, 20}, {80, 82, 0, 0}, {85, 44, 40, 0},
+                                   {95, 64, 0, 0}, {80, 40, 50, 30}, {82, 64, 10, 60}, {85, 90, 0, 10}};
+static unsigned sc_src(const fg_box_t *b) { return b->s.duck_src < 8u ? b->s.duck_src : 0u; }   /* la pista que manda el SIDECHAIN (GLO pág. 4) */
+static void kit_default(const fg_box_t *b, fbx_kit_t *k)
+{
+    fg_zero(k, sizeof *k);
+    fg_copy(k->model, M0, 8);
+    for (unsigned t = 0; t < 8; t++) {
+        fg_copy(k->kp[t], defp(b, t, M0[t]), 8);
+        fg_copy(k->mix[t], MIX0[t], 4);
+        k->mix2[t][0] = 64; k->mix2[t][3] = t == sc_src(b) ? 0 : 64;   /* (la pista que manda no se agacha sola) */
+        k->scl2[t][1] = 64; k->scl2[t][3] = 127;
+        k->lfo[t][1] = 40; k->lfo2[t][1] = 40;
+        k->env[t][1] = k->env[t][2] = k->env[t][3] = 127;
+        k->toca[t][1] = 40;                               /* TOCAR: BLOQUE; 38 ms o 1/16 */
+    }
+    for (unsigned t = 0; t < 4; t++) { k->arp[t][1] = 1; k->arp2[t][0] = 64; k->arp2[t][2] = 100; k->arpd[t][1] = 1; k->arpd2[t][0] = 64; k->arpd2[t][2] = 100; }
+}
 static void kit_inherit(fg_box_t *b, unsigned p)
 {
     if (p >= FBX_NP || p == b->s.cur || ((b->kit_own >> p) & 1u) || pat_used(b, p)) return;
-    kit_take(&b->s, &b->kit[p]);
+    kit_default(b, &b->kit[p]);
 }
 static void queue_pat(fg_box_t *b, unsigned p)
 {
@@ -882,16 +1222,14 @@ static void queue_pat(fg_box_t *b, unsigned p)
     if (b->playing && p != b->s.cur) { char s[28]; scpy(s, "PATRÓN ", sizeof s); if (p < 9) scat(s, "0", sizeof s); cati(s, (int)p + 1, sizeof s); scat(s, " EN COLA", sizeof s); tira(b, s); }
 }
 
-static const uint8_t MIX0[8][4] = {{105, 64, 0, 0}, {95, 64, 0, 20}, {80, 82, 0, 0}, {85, 44, 40, 0},
-                                   {95, 64, 0, 0}, {80, 40, 50, 30}, {82, 64, 10, 60}, {85, 90, 0, 10}};
 static void song_defaults(fg_box_t *b)
 {
-    static const uint8_t M0[8] = {0, 0, 0, 0, FGY_ACIDO, FGY_SH, FGY_FM, 11};   /* (11: TABLA) */
     fbx_song_t *s = &b->s;
     fg_zero(s, sizeof *s);
+    fg_copy(s->eng, DEFMAP, sizeof s->eng);
     for (unsigned t = 0; t < 8; t++) {
         s->model[t] = M0[t];
-        for (unsigned m = 0; m < NSTORE[t]; m++) for (unsigned i = 0; i < 8; i++) s->p[t][m][i] = engine_p(b, t, m, i);
+        for (unsigned m = 0; m < NSTORE[t]; m++) fg_copy(s->p[t][m], defp(b, t, m), 8);
         for (unsigned i = 0; i < 4; i++) s->mix[t][i] = MIX0[t][i];
         s->lfo[t][1] = 40;
     }
@@ -905,7 +1243,11 @@ static void song_defaults(fg_box_t *b)
         s->lfo2[t][1] = 40;
         s->arp[t][1] = 1;                                  /* 1/16 */
         s->arp2[t][0] = 64; s->arp2[t][2] = 100;           /* LARGO como siempre, PROBABILIDAD 100 % */
+        s->env[t][1] = s->env[t][2] = s->env[t][3] = 127;  /* la envolvente sin hacer nada */
+        s->toca[t][1] = 40;                                /* TOCAR de DUB: BLOQUE (como siempre); 38 ms o 1/16 */
     }
+    s->gate[1] = 1; s->gate[2] = 127;                      /* gate: no; 1/16, cierra del todo, todas las pistas */
+    for (unsigned i = 0; i < 16; i++) s->fxsel[i] = (uint8_t)i;   /* los 16 FX de siempre, en su lugar */
     for (unsigned p = 0; p < FBX_NP; p++) for (unsigned t = 0; t < 8; t++) fg_seq_clear_track(&b->Q.pat[p].tr[t]);
     seed_pattern(&b->Q.pat[0]);
 }
@@ -924,16 +1266,12 @@ void fg_box_init(fg_box_t *b, void *vis_mem, unsigned vis_w, unsigned vis_h, uns
     b->store_write = sw; b->store_read = sr; b->store_has = sh; b->ms = ms;
     b->store_info = si; b->sysex_out = so; b->usr_io = ui; b->version = ver;
     px_init();
-    fg_kick_init(&b->K); fg_snare_init(&b->SN); fg_metal_init(&b->MT); fg_perc_init(&b->PC);
-    for (unsigned k = 0; k < 4; k++) fg_synth_init(&b->SY[k], 0, 0);
-    for (unsigned t = 0; t < 8; t++) fg_cand_init(&b->CA[t], t < 4 ? CAND[t][3] : FGC_CUATRO);
-    fg_metal_init(&b->MT2); fg_metal_model(&b->MT2, 1);
+    def_init(b);
     fg_mix_init(&b->MX);
     fg_seq_init(&b->Q, FG_SR, seed);
     for (unsigned t = 0; t < 8; t++)                     /* INICIAL de los nuevos: el secuenciador guarda sus perillas */
-        for (unsigned m = 0; m < NSTORE[t]; m++) if (CAND[t][m] < FGC_N) fg_copy(b->Q.pbase[t][m], FGC_DEF[CAND[t][m]], 8);
+        for (unsigned m = 0; m < NSTORE[t]; m++) { unsigned sub; if (eng_ks(t, DEFMAP[t][m], &sub) == FBX_EK_CAND) fg_copy(b->Q.pbase[t][m], FGC_DEF[sub], 8); }
     song_defaults(b);
-    for (unsigned t = 0; t < 8; t++) fg_copy(DEF_P[t], b->s.p[t], sizeof DEF_P[t]);
     for (unsigned p = 0; p < FBX_NP; p++) kit_take(&b->s, &b->kit[p]);
     b->Q.on_kit = kit_seq; b->Q.kit_ctx = b;
     push_all(b);
@@ -943,15 +1281,17 @@ void fg_box_init(fg_box_t *b, void *vis_mem, unsigned vis_w, unsigned vis_h, uns
     b->copy_kind = 0;
     fg_vis_init(&b->vis, vis_mem, vis_w, vis_h, vis_hist, seed ^ 0x5f3759dfu);
     b->rng = seed * 2654435761u + 1u;
-    b->perf_last = 255;
+    b->perf_last = 255; b->fxtr = 0xFF; b->lug = 0;
     for (unsigned i = 0; i < 16; i++) b->pk[i][0] = b->pk[i][1] = 64;
     b->avisos = 1; b->ubic = 1;                          /* (de fábrica: avisos largos y la franja de ubicación) */
+    b->pad_note = 36; b->mvol = 90; b->metro_sent = 0xFFFFu;   /* (36: donde la mayoría de los controladores pone su primer pad) */
+    for (unsigned t = 0; t < 8; t++) { b->envs[t].lv = FG_ONE30; b->envs[t].st = FGA_DEC; }
 }
 
 /* ---- qué hace cada perilla ahora (target() de la caja) ---- */
 
 enum { TK_NONE, TK_ARP, TK_PARAM, TK_AZAR, TK_PLOCK, TK_MIX, TK_MLOCK, TK_FX, TK_SCL, TK_LFO, TK_GLO, TK_GLO2, TK_GLO3, TK_CHAIN, TK_SCL2, TK_LFO2,
-       TK_ARPC, TK_PERFK };
+       TK_ARPC, TK_PERFK, TK_ENV, TK_GATE, TK_GLO4, TK_FXP, TK_TOCA, TK_GLO5, TK_FXL };
 typedef struct { uint8_t kind, idx; int16_t min, max; uint16_t step8; const char *label; } tgt_t;
 
 static unsigned held_steps(fg_box_t *b, uint8_t *out)
@@ -961,7 +1301,7 @@ static unsigned held_steps(fg_box_t *b, uint8_t *out)
     for (unsigned k = 0; k < b->nhw; k++) { unsigned s = b->sp * 16u + b->hw[k]; if (s < tr->len) out[n++] = (uint8_t)s; }
     return n;
 }
-static int rel_param(const fg_box_t *b, unsigned t, unsigned i) { (void)b; return is_synth(t) && i == 0; }
+static int rel_param(const fg_box_t *b, unsigned t, unsigned i) { return is_rel(b, t) && i == 0; }
 /* las páginas que se quedan con las blancas; en las demás son pasos (SEQ) o notas (ARP) */
 static int keys_page(const fg_box_t *b) { return b->page == PG_ENV || b->page == PG_CHAIN || b->page == PG_PATS || b->page == PG_SLOTS; }
 static int steps_ok(const fg_box_t *b) { return b->seqmode && !keys_page(b) && !held(b, FB_HOME) && !held(b, FB_FX) && !held_b(b, BK_COPY) && !held_b(b, BK_PASTE); }
@@ -970,6 +1310,17 @@ static int locks_ok(const fg_box_t *b) { return steps_ok(b) || (b->seqmode && b-
 
 static int tget(fg_box_t *b, const tgt_t *g);
 static void hold_release(fg_box_t *b, unsigned t);
+/* TOCAR: lo de la pista, o lo lockeado en el paso s (lock 7 de DUB con FGY_TLK); i 0 MODO, 3 INVERSIÓN */
+static unsigned toca_get(fg_box_t *b, unsigned t, unsigned s, unsigned i)
+{
+    unsigned v = b->s.toca[t][i & 3u];
+    if (s < FG_SEQ_NS && (i == 0u || i == 3u)) {
+        unsigned l = b->Q.pat[b->s.cur].tr[t].st[s].lk[7];
+        if (l != FG_NONE && (l & FGY_TLK)) { unsigned f = i ? FGY_TLK_I(l) : FGY_TLK_M(l); if (f != 7u) v = f; }
+    }
+    return v;
+}
+static unsigned toca_mode(fg_box_t *b, unsigned t, unsigned s) { unsigned m = toca_get(b, t, s, 0); return m < FGY_T_N ? m : 0u; }
 static int paso_pg(const fg_box_t *b) { return b->page == PG_PASO || (b->page == PG_SCL && b->pn == 2u); }   /* CONDICIÓN, % AZAR, REDOBLE, DESFASE */
 static int target(fg_box_t *b, unsigned k, tgt_t *g)
 {
@@ -988,33 +1339,54 @@ static int target(fg_box_t *b, unsigned k, tgt_t *g)
         return 1;
     }
     {                                                    /* un efecto de performance sonando: K1 y K2 son suyos */
-        static const char *const L[16][2] = {{0, 0}, {0, 0}, {"TAMAÑO", 0}, {"TAMAÑO", 0}, {"REVERSA VELOCIDAD", 0},
-            {"VEL. CINTA", 0}, {"FRENO TIEMPO", 0}, {"GATE VELOCIDAD", "GATE ANCHO"}, {"FILTRO CORTE", "FILTRO RESO"},
-            {"FILTRO CORTE", "FILTRO RESO"}, {"BITCRUSH", "CALIDAD"}, {"ECO REPITE", "ECO TONO"}, {"CONGELA TAMAÑO", "CONGELA TONO"},
-            {0, 0}, {0, 0}, {0, 0}};
-        unsigned e = b->perf_last;
-        if (k < 2u && e < 16u && ((b->perf >> e) & 1u) && L[e][k]) {
+        static const char *const L[FBX_FXC][2] = {{0, 0}, {0, 0}, {"TAMAÑO", 0}, {"TAMAÑO", 0},
+            {"TAMAÑO", 0}, {"DEGRADAR", "CALIDAD"}, {"GATE VELOCIDAD", "GATE ANCHO"}, {"REVERB TAMAÑO", "REVERB TONO"},
+            {"ECO REPITE", "ECO TONO"}, {"SEPARACIÓN", "ANCHO BANDAS"}, {0, 0}, {"BARRIDO DURA", "RESONANCIA"},
+            {"FRECUENCIA", "CUÁNTO"}, {"PHASER RITMO", "PROFUNDIDAD"}, {"PEDAZOS", "REVERSA"}, {0, 0},
+            {0, 0}, {"FRECUENCIA", "RESONANCIA"}};
+        unsigned i = b->perf_last, e = fbx_fx_of(b, i);
+        if (k < 2u && i < 16u && ((b->perf >> i) & 1u) && (((b->perf_held >> i) & 1u) || (b->page == PG_FX && b->pn < 2u)) && L[e][k]) {
             g->kind = TK_PERFK; g->idx = (uint8_t)k; g->label = L[e][k]; return 1;
         }
     }
     if (b->page == PG_ARP) {                             /* el arpegiador de la pista (MODO en NO: apagado) */
-        static const char *const L[8] = {"MODO", "RITMO", "OCTAVAS", "SOSTENER", "DURACIÓN", "REPETIR", "% AZAR", "ACENTO"};
+        static const char *const L[8] = {"MODO", "RITMO", "OCTAVAS", "SOSTENIDO", "DURACIÓN", "REPETIR", "% AZAR", "ACENTO"};
         static const int16_t MA[8] = {5, 5, 2, 1, 127, 3, 100, 3};
         static const uint16_t ST[8] = {96, 96, 96, 64, 256, 96, 256, 96};
         unsigned i = b->pn * 4u + k;
         g->label = L[i];
-        if (!is_synth(t)) return 0;
+        if (!is_synth(b, t)) {                           /* un golpe: NOTE REPEAT (sostén una tecla y se repite al RITMO) */
+            if (i == 0) { g->label = "REPETIR NOTA"; g->kind = TK_ARPC; g->idx = 0; g->max = 1; g->step8 = 64; return 1; }
+            if (i == 2) return 0;                        /* (sin octavas) */
+        }
         g->kind = TK_ARPC; g->idx = (uint8_t)i; g->max = MA[i]; g->step8 = ST[i]; return 1;
     }
     if (held(b, FB_HOME)) return 0;
     switch (b->page) {
     case PG_EDIT: {
+        if (b->pn == 3u) {                               /* pág. 4 (solo DUB): TOCAR. MODO e INVERSIÓN también por paso */
+            static const char *const L[4] = {"MODO", "VELOCIDAD", "PATRÓN", "INVERSIÓN"};
+            static const int16_t MA[4] = {FGY_T_N - 1, 127, FGY_PULSOS - 1, FGY_I_N - 1};
+            g->label = L[k];
+            if (!is_dub(b, t)) return 0;
+            unsigned md = toca_mode(b, t, nhs ? hs[0] : 255u);
+            g->kind = TK_TOCA; g->idx = (uint8_t)k; g->max = MA[k]; g->step8 = k == 1u ? 256 : 96;
+            if (k == 2u && md == FGY_T_ARPEGIO) g->max = FGY_ARPS - 1;
+            if (k == 1u && (md == FGY_T_ARPEGIO || md == FGY_T_PULSO)) g->step8 = 32u * 256u;   /* (un clic, otra división) */
+            return 1;
+        }
+        if (b->pn == 2u) {                               /* pág. 3: la envolvente (en percusión, solo ataque y caída) */
+            static const char *const L[4] = {"ATAQUE", "CAÍDA", "SOSTÉN", "SALIDA"};
+            g->label = L[k];
+            if (k >= 2u && !is_rel(b, t)) return 0;
+            g->kind = TK_ENV; g->idx = (uint8_t)k; return 1;
+        }
         unsigned i = b->pn * 4u + k;
         g->idx = (uint8_t)i; g->label = PL(b, t, i);
         if (i == 7) { g->kind = TK_AZAR; return 1; }
         g->kind = nhs ? TK_PLOCK : TK_PARAM;
         if (is_samp(b, t)) {
-            if (i == 0 && !is_synth(t)) { g->min = 40; g->max = 88; }
+            if (i == 0 && !is_rel(b, t)) { g->min = 40; g->max = 88; }
             if (i == 6) g->step8 = 43u * 256u;                /* un clic, otro MODO */
             if (i == 1) { static char L[24]; static const char *const BK[4] = {"BOMBOS", "SNARES", "TEXTURAS", "TUYOS"};
                           int v = tget(b, g); scpy(L, BK[fg_samp_bank((unsigned)v)], sizeof L); g->label = L; }   /* (el banco: «SAMPLE · …» no cabía) */
@@ -1023,7 +1395,27 @@ static int target(fg_box_t *b, unsigned k, tgt_t *g)
     case PG_ENV:
         if (b->pn) { static const char *const L[4] = {"FILTRO", "ANCHO", "SATURACIÓN", "SIDECHAIN"}; g->idx = (uint8_t)(4 + k); g->label = L[k]; g->kind = TK_MIX; return 1; }
         g->idx = (uint8_t)k; g->label = MIXL[k]; g->kind = nhs ? TK_MLOCK : TK_MIX; return 1;
-    case PG_FX: g->idx = FXPAGE[b->pn & 1u][k]; g->label = FXL[g->idx]; g->kind = TK_FX; return 1;
+    case PG_FX:
+        if (b->pn == 2u) {                               /* pág. 3: el gate con patrones */
+            static const char *const L[4] = {"GATE", "RITMO", "PROFUNDIDAD", "PISTAS"};
+            static const int16_t MA[4] = {FG_GATE_PATS, 5, 127, 3};
+            static const uint16_t ST[4] = {128, 96, 256, 96};
+            g->kind = TK_GATE; g->idx = (uint8_t)k; g->label = L[k]; g->max = MA[k]; g->step8 = ST[k]; return 1;
+        }
+        if (b->pn == 3u) {                               /* pág. 4: las blancas como efectos y los pads de fuera (del aparato) */
+            static const char *const L[4] = {"TECLAS", "TOQUE", "PADS MIDI", "PRIMER PAD"};
+            static const int16_t MA[4] = {1, 1, 16, 128};
+            static const uint16_t ST[4] = {64, 64, 96, 256};
+            g->kind = TK_FXP; g->idx = (uint8_t)k; g->label = L[k]; g->max = MA[k]; g->step8 = ST[k]; return 1;
+        }
+        if (b->pn == 4u) {                               /* pág. 5 LUGARES: qué efecto tiene cada blanca (se aprieta la blanca) */
+            static const char *const L[4] = {"EFECTO", "LUGAR", 0, "DE FÁBRICA"};
+            static const int16_t MA[4] = {FBX_FXC - 1, 15, 0, 1};
+            static const uint16_t ST[4] = {96, 96, 64, 64};
+            if (!L[k]) return 0;
+            g->kind = TK_FXL; g->idx = (uint8_t)k; g->label = L[k]; g->max = MA[k]; g->step8 = ST[k]; return 1;
+        }
+        g->idx = FXPAGE[b->pn & 1u][k]; g->label = FXL[g->idx]; g->kind = TK_FX; return 1;
     case PG_SCL: {
         if (b->pn) {
             static const char *const L[4] = {"DESPLAZAR", "TRANSPONER", "HUMANIZAR", "DENSIDAD"};
@@ -1047,6 +1439,16 @@ static int target(fg_box_t *b, unsigned k, tgt_t *g)
             static const int16_t MI[4] = {60, 0, -12, 0}, MA[4] = {200, 75, 12, 7};
             static const uint16_t ST[4] = {256, 256, 128, 96};
             g->kind = TK_GLO; g->idx = (uint8_t)k; g->label = L[k]; g->min = MI[k]; g->max = MA[k]; g->step8 = ST[k]; return 1;
+        }
+        if (b->pn == 3) {                                /* pág. 4: la pista que agacha a las demás (su SIDECHAIN en ENV pág. 2) y el metrónomo */
+            static const char *const L[4] = {"SIDECHAIN", "METRÓNOMO", "VOL. CLIC", "CUENTA"};
+            static const int16_t MA[4] = {8, 2, 127, 1};
+            static const uint16_t ST[4] = {96, 96, 256, 64};
+            g->kind = TK_GLO4; g->idx = (uint8_t)k; g->label = L[k]; g->max = MA[k]; g->step8 = ST[k]; return 1;
+        }
+        if (b->pn == 4) {                                /* pág. 5 (con las 8 pistas por USB): qué sale por el USB */
+            if (k) return 0;
+            g->kind = TK_GLO5; g->idx = 0; g->label = "AUDIO USB"; g->max = 1; g->step8 = 64; return 1;
         }
         if (b->pn == 2) {                                /* pág. 3: la pantalla (del aparato, no del proyecto) */
             static const char *const L[4] = {"INTERFAZ", "INFO", "CANAL", "ENTRADA"};
@@ -1088,11 +1490,21 @@ static int tget(fg_box_t *b, const tgt_t *g)
     case TK_PERFK: return b->perf_last < 16u ? b->pk[b->perf_last][g->idx] : 64;
     case TK_MLOCK: { uint8_t v = nhs ? tr->st[hs[0]].lk[8 + g->idx] : FG_NONE; return v != FG_NONE ? v : b->s.mix[t][g->idx]; }
     case TK_FX: return b->s.fx[g->idx];
+    case TK_ENV: return b->s.env[t][g->idx & 3u];
+    case TK_TOCA: return (int)toca_get(b, t, nhs && (g->idx == 0 || g->idx == 3) ? hs[0] : 255u, g->idx);
+    case TK_GATE: return b->s.gate[g->idx & 3u];
     case TK_SCL: return g->idx == 0 ? tr->len : g->idx == 1 ? tr->spd : b->s.eu[b->s.cur][t][g->idx - 2];
     case TK_LFO: return b->s.lfo[t][g->idx];
     case TK_GLO: return g->idx == 0 ? b->s.bpm : g->idx == 1 ? b->s.swing : g->idx == 2 ? b->s.transp : b->s.scale;
     case TK_GLO2: return g->idx == 0 ? b->s.muteq : g->idx == 1 ? b->s.reloj : g->idx == 2 ? fg_lang : b->s.mnotes;
+    case TK_GLO4: return g->idx == 1 ? b->metro : g->idx == 2 ? b->mvol : g->idx == 3 ? b->cuenta : b->s.duck_src < 8u ? b->s.duck_src : 8;
+    case TK_FXP: return g->idx == 0 ? b->fxmode : g->idx == 1 ? b->fxtoque : g->idx == 2 ? b->pad_ch : b->pad_learn ? 128 : b->pad_note;
     case TK_GLO3: return g->idx == 0 ? b->avisos : g->idx == 1 ? b->ubic : g->idx == 2 ? b->mch : b->msrc;
+    case TK_GLO5: return b->usbmix;
+    case TK_FXL: if (g->idx == 0) return (int)fbx_fx_of(b, b->lug);
+        if (g->idx == 1) return b->lug;
+        for (unsigned i = 0; i < 16u; i++) if (b->s.fxsel[i] != i) return 0;
+        return 1;
     case TK_CHAIN: { unsigned r = b->crow_cur; return g->idx == 0 ? (b->s.crow[r] == 255 ? 0 : b->s.crow[r] + 1) : g->idx == 1 ? b->s.crep[r] : b->s.chain_on; }
     }
     return 0;
@@ -1143,14 +1555,29 @@ static void tset(fg_box_t *b, const tgt_t *g, int v)
         if (g->idx == 3 && !v) hold_release(b, t);
         send_arp(b, t); break;
     case TK_PERFK: {
-        unsigned e = b->perf_last, bit = 0;
-        if (e >= 16u) break;
-        b->pk[e][g->idx] = (uint8_t)v;
-        while (bit < 12u && !((PERF[e].mix >> bit) & 1u)) bit++;
-        if (bit < 12u) post(b, M_PERFK, bit, g->idx, 0, v);
+        unsigned i = b->perf_last, bit = 0;
+        if (i >= 16u) break;
+        b->pk[i][g->idx] = (uint8_t)v;
+        unsigned e = fbx_fx_of(b, i);
+        while (bit < FGP_NBITS && !((PERF[e].mix >> bit) & 1u)) bit++;
+        if (bit < FGP_NBITS) post(b, M_PERFK, bit, g->idx, 0, v);
         break; }
     case TK_MLOCK: for (unsigned k = 0; k < nhs; k++) tr->st[hs[k]].lk[8 + g->idx] = (uint8_t)v; break;
     case TK_FX: b->s.fx[g->idx] = (uint8_t)v; post(b, M_FX, 0, g->idx, 0, v); break;
+    case TK_ENV: b->s.env[t][g->idx & 3u] = (uint8_t)v; send_env(b, t); break;
+    case TK_TOCA:
+        if (nhs && (g->idx == 0 || g->idx == 3)) {       /* MODO o INVERSIÓN por paso: los dos van juntos en el lock 7 */
+            for (unsigned k = 0; k < nhs; k++) {
+                uint8_t *l = &tr->st[hs[k]].lk[7];
+                unsigned c = *l != FG_NONE && (*l & FGY_TLK) ? *l : (FGY_TLK | 0x3Fu);
+                c = g->idx ? (c & ~7u) | (unsigned)v : (c & ~0x38u) | (unsigned)v << 3;
+                *l = (uint8_t)c;
+            }
+            break;
+        }
+        if (g->idx == 1) { unsigned md = toca_mode(b, t, 255u); if (md == FGY_T_ARPEGIO || md == FGY_T_PULSO) v = v / 32 * 32 + 16; }   /* (la división: un clic, la siguiente) */
+        b->s.toca[t][g->idx & 3u] = (uint8_t)v; send_toca(b, t); break;
+    case TK_GATE: b->s.gate[g->idx & 3u] = (uint8_t)v; send_gate(b); break;
     case TK_SCL: {
         uint8_t *eu = b->s.eu[b->s.cur][t];
         if (g->idx == 0) { tr->len = (uint8_t)v; if (eu[0] > v) eu[0] = (uint8_t)v; if (b->sp * 16 >= v) b->sp = 0; }
@@ -1173,13 +1600,35 @@ static void tset(fg_box_t *b, const tgt_t *g, int v)
         if (g->idx == 0) { b->s.bpm = (uint8_t)v; post(b, M_BPM, 0, 0, 0, v); }
         else if (g->idx == 1) { b->s.swing = (uint8_t)v; post(b, M_SWING, 0, 0, 0, v); }
         else if (g->idx == 2) { b->s.transp = (int8_t)v; post(b, M_TRANSP, 0, 0, 0, v); }
-        else b->s.scale = (uint8_t)v;
+        else { b->s.scale = (uint8_t)v; post(b, M_SCALE, 0, 0, 0, v); }
         break;
     case TK_GLO2:
         if (g->idx == 0) { b->s.muteq = (uint8_t)v; post(b, M_MUTEQ, 0, 0, 0, v); }
         else if (g->idx == 2) { fg_lang = (uint8_t)v; dev_dirty = 1; return; }   /* (del aparato, no del proyecto) */
         else { if (g->idx == 1) b->s.reloj = (uint8_t)v; else b->s.mnotes = (uint8_t)v; send_midi_cfg(b); }
         break;
+    case TK_GLO4:
+        if (g->idx) {                                    /* el metrónomo: del aparato, no del proyecto */
+            if (g->idx == 1) b->metro = (uint8_t)v; else if (g->idx == 2) b->mvol = (uint8_t)v; else b->cuenta = (uint8_t)v;
+            dev_dirty = 1; return;
+        }
+        b->s.duck_src = (uint8_t)(v < 8 ? v : 255); post(b, M_DUCK, 0, 0, 0, b->s.duck_src); break;
+    case TK_FXP:
+        if (g->idx == 0) { b->fxmode = (uint8_t)v; b->fxlive = b->page == PG_FX; b->nhw = 0; dev_dirty = 1; return; }
+        if (g->idx == 1) b->fxtoque = (uint8_t)v;
+        else if (g->idx == 2) b->pad_ch = (uint8_t)v;
+        else if (v >= 128) b->pad_learn = 1;
+        else { b->pad_note = (uint8_t)v; b->pad_learn = 0; }
+        dev_dirty = 1; return;
+    case TK_GLO5: b->usbmix = (uint8_t)v; dev_dirty = 1; return;   /* (del aparato) */
+    case TK_FXL:
+        if (g->idx == 1) { b->lug = (uint8_t)clampi(v, 0, 15); return; }
+        if (g->idx == 0) b->s.fxsel[b->lug] = (uint8_t)clampi(v, 0, FBX_FXC - 1);
+        else if (v) for (unsigned i = 0; i < 16u; i++) b->s.fxsel[i] = (uint8_t)i;   /* DE FÁBRICA: los 16 de siempre */
+        else return;
+        if (b->perf) send_perf(b);                       /* (si la blanca suena, ya suena el nuevo) */
+        b->dirty = 1; b->dirty_ms = b->now; b->u_dirty = 1; b->pdirty = 1;
+        return;
     case TK_GLO3:                                        /* (del aparato, no del proyecto) */
         if (g->idx == 0) b->avisos = (uint8_t)v; else if (g->idx == 1) { b->ubic = (uint8_t)v; b->info_since = 0; }
         else { if (g->idx == 2) b->mch = (uint8_t)v; else b->msrc = (uint8_t)v; send_midi_dev(b); }
@@ -1200,17 +1649,35 @@ static void tset(fg_box_t *b, const tgt_t *g, int v)
     mark(b);
 }
 
+/* un filtro de dos lados en 0–100 hacia cada uno: lo (abajo de lo, GRAVES) y hi (arriba de hi, AGUDOS) son la orilla del
+ * centro, 0 y 127 son 100 */
+static void fmt_side(char *o, unsigned cap, int v, int lo, int hi, const char *a, const char *z)
+{
+    if (v >= lo && v <= hi) { scpy(o, "ABIERTO", cap); return; }
+    scpy(o, v < lo ? a : z, cap);
+    cati(o, v < lo ? ((lo - v) * 200 + lo) / (2 * lo) : ((v - hi) * 200 + (127 - hi)) / (2 * (127 - hi)), cap);
+}
+static void fmt_ms(char *o, unsigned cap, uint32_t ms)
+{
+    if (ms < 1000u) { cati(o, (int)ms, cap); scat(o, " MS", cap); return; }
+    cati(o, (int)(ms / 1000u), cap); scat(o, ".", cap); cati(o, (int)(ms % 1000u / 100u), cap); scat(o, " S", cap);
+}
+static const char *const TOCA_MO[FGY_T_N] = {"BLOQUE", "RASGUEO ARRIBA", "RASGUEO ABAJO", "RASGUEO ALTERNADO", "ARPEGIO", "PULSO", "ACORDE + BAJO"};
+static const char *const TOCA_IN[FGY_I_N] = {"FUNDAMENTAL", "1.ª", "2.ª", "ABIERTO", "AUTO"};
+static const char *const TOCA_PU[FGY_PULSOS] = {"NEGRAS", "CONTRA", "SKANK", "SKANK DOBLE", "CORCHEAS", "TRESILLO", "CLAVE", "CHARLESTON", "PUNTILLO", "GALOPE", "RESPUESTA", "TODOS"};
+static const char *const DUB_CH[FGY_DUB_TIPOS] = {"MENOR", "MENOR 7", "QUINTA + 7", "MAYOR", "CUARTAS", "QUINTAS", "MENOR ABIERTO", "SUS4", "DE LA ESCALA"};
 static void fmt_param(fg_box_t *b, unsigned t, unsigned i, int v, int rel, char *o, unsigned cap)
 {
-    unsigned m = b->s.model[t];
+    unsigned m = EID(b, t);
     o[0] = 0;
-    if (rel) { int d = v - 64; note_name(o, 24 + clampi(semi_of(P(b, t)[0]) + d, 0, 60), cap); scat(o, " (", cap); catsi(o, d, cap); scat(o, ")", cap); return; }
-    if (is_synth(t)) {
-        if (i == 0) { note_name(o, midi_of(v), cap); return; }
-        if (m == FGY_FM && i == 1) { scpy(o, FMR[v * 9 / 128], cap); return; }
-        if (m == FGY_SH && i == 1) { scpy(o, v <= 10 ? "SIERRA" : v < 36 ? "SIERRA·CUAD" : v <= 46 ? "CUADRADA" : v <= 84 ? "PULSO" : "PWM", cap); return; }
-        if (m == FGY_SH && i == 2) { if (!v) scpy(o, "SIN SUB", cap); else { scpy(o, v > 95 ? "−2 OCT " : "−1 OCT ", cap); cati(o, v > 95 ? 127 : v * 127 / 95, cap); } return; }
-        if (m == FGY_SH && i == 6) { scpy(o, SHF[v >> 5], cap); scat(o, " ", cap); cati(o, (v & 31) * 100 / 31, cap); return; }
+    if (rel) { int d = v - 64; note_name(o, 24 + heard(b, t, semi_of(P(b, t)[0]) + d), cap); scat(o, " (", cap); catsi(o, d, cap); scat(o, ")", cap); return; }
+    if (is_rel(b, t)) {
+        if (i == 0) { note_name(o, 24 + heard(b, t, semi_of(v)), cap); return; }
+        if (m == E_FM && i == 1) { scpy(o, FMR[v * 9 / 128], cap); return; }
+        if (m == E_DUB && i == 1) { scpy(o, DUB_CH[fg_synth_dub_tipo((unsigned)clampi(v, 0, 127))], cap); return; }
+        if (m == E_SH && i == 1) { scpy(o, v <= 10 ? "SIERRA" : v < 36 ? "SIERRA·CUAD" : v <= 46 ? "CUADRADA" : v <= 84 ? "PULSO" : "PWM", cap); return; }
+        if (m == E_SH && i == 2) { if (!v) scpy(o, "SIN SUB", cap); else { scpy(o, v > 95 ? "−2 OCT " : "−1 OCT ", cap); cati(o, v > 95 ? 127 : v * 127 / 95, cap); } return; }
+        if (m == E_SH && i == 6) { scpy(o, SHF[v >> 5], cap); scat(o, " ", cap); cati(o, (v & 31) * 100 / 31, cap); return; }
     }
     if (is_samp(b, t)) {
         static const char *const MO[3] = {"GOLPE", "LAZO", "REVERSA"};
@@ -1220,14 +1687,14 @@ static void fmt_param(fg_box_t *b, unsigned t, unsigned i, int v, int rel, char 
         case 1: sm = fg_samp_at((unsigned)v); scpy(o, sm ? raw(sm->name) : "NO HAY", cap); return;
         case 2: cati(o, v * 100 / 128, cap); scat(o, "%", cap); return;
         case 3: if (v >= 120) scpy(o, "COMPLETO", cap); else cati(o, v, cap); return;
-        case 4: if (v >= 63 && v <= 65) scpy(o, "ABIERTO", cap); else { scpy(o, v < 64 ? "GRAVES " : "AGUDOS ", cap); cati(o, v < 64 ? 64 - v : v - 64, cap); } return;
+        case 4: fmt_side(o, cap, v, 63, 65, "GRAVES ", "AGUDOS "); return;
         case 5: if (v) cati(o, v, cap); else scpy(o, "CERO", cap); return;
         case 6: scpy(o, MO[v * 3 / 128], cap); return;
         }
     }
-    if (t == 1 && m == 1 && i == 1) { cati(o, 1 + v * 5 / 127, cap); scat(o, " PALMAS", cap); return; }
-    if (i == 1 && is_synth(t) && m == FGY_TEXTURA && FG_SMP_TEX_N) { scpy(o, raw(FG_SMP_TEX[(unsigned)v * FG_SMP_TEX_N / 128u].name), cap); return; }   /* MUESTRA: su nombre */
-    if (t == 3 && m == 0 && i == 1) { scpy(o, v < 60 ? "CAE" : v > 68 ? "SUBE" : "QUIETA", cap); return; }
+    if (m == E_APLAUSO && i == 1) { cati(o, 1 + v * 5 / 127, cap); scat(o, " PALMAS", cap); return; }
+    if (i == 1 && m == E_TEXTURA && FG_SMP_TEX_N) { scpy(o, raw(FG_SMP_TEX[(unsigned)v * FG_SMP_TEX_N / 128u].name), cap); return; }   /* MUESTRA: su nombre */
+    if (m == E_GOTA && i == 1) { scpy(o, v < 60 ? "CAE" : v > 68 ? "SUBE" : "QUIETA", cap); return; }
     cati(o, v, cap);
 }
 static void fmt_mix(unsigned i, int v, char *o, unsigned cap)
@@ -1241,7 +1708,7 @@ static void fmt_fx(unsigned i, int v, char *o, unsigned cap)
     static const char *const DT[8] = {"1/32", "1/16", "3/32", "1/8", "3/16", "1/4", "3/8", "1/2"};
     o[0] = 0;
     if (i == 0) { scpy(o, DT[v * 8 / 128], cap); return; }
-    if (i == 5) { if (v < 61) { scpy(o, "GRAVE ", cap); cati(o, 64 - v, cap); } else if (v > 67) { scpy(o, "AGUDO ", cap); cati(o, v - 64, cap); } else scpy(o, "ABIERTO", cap); return; }
+    if (i == 5) { fmt_side(o, cap, v, 61, 67, "GRAVES ", "AGUDOS "); return; }
     cati(o, v, cap);
 }
 static void tfmt(fg_box_t *b, const tgt_t *g, int v, char *o, unsigned cap)
@@ -1259,12 +1726,12 @@ static void tfmt(fg_box_t *b, const tgt_t *g, int v, char *o, unsigned cap)
     case TK_PLOCK: fmt_param(b, t, g->idx, v, rel_param(b, t, g->idx), o, cap); return;
     case TK_AZAR: if (v) cati(o, v, cap); else scpy(o, "CERO", cap); return;
     case TK_MIX: case TK_MLOCK:
-        if (g->idx == 4) { if (v == 64) scpy(o, "ABIERTO", cap); else { scpy(o, v < 64 ? "GRAVES " : "AGUDOS ", cap); cati(o, v < 64 ? 64 - v : v - 64, cap); } return; }
-        if (g->idx > 4) { if (g->idx == 7 && t == 0) { scpy(o, "(MANDA)", cap); return; } if (v) cati(o, v, cap); else scpy(o, "CERO", cap); return; }
+        if (g->idx == 4) { fmt_side(o, cap, v, 64, 64, "GRAVES ", "AGUDOS "); return; }
+        if (g->idx > 4) { if (g->idx == 7 && t == b->s.duck_src) { scpy(o, "(MANDA)", cap); return; } if (v) cati(o, v, cap); else scpy(o, "CERO", cap); return; }
         fmt_mix(g->idx, v, o, cap); return;
     case TK_SCL2:
         if (g->idx == 0) scpy(o, "← GIRA →", cap);
-        else if (g->idx == 1) { if (v == 64) scpy(o, "CERO", cap); else { catsi(o, v - 64, cap); scat(o, t >= 4 ? " ST" : "", cap); } }
+        else if (g->idx == 1) { if (v == 64) scpy(o, "CERO", cap); else { catsi(o, v - 64, cap); scat(o, is_synth(b, t) ? " ST" : "", cap); } }
         else if (g->idx == 2) { if (v) cati(o, v, cap); else scpy(o, "CERO", cap); }
         else { if (v >= 127) scpy(o, "TODOS", cap); else { cati(o, v * 100 / 127, cap); scat(o, "%", cap); } }
         return;
@@ -1273,7 +1740,7 @@ static void tfmt(fg_box_t *b, const tgt_t *g, int v, char *o, unsigned cap)
         static const char *const MO[5] = {"ARRIBA", "ABAJO", "SUBE Y BAJA", "AL AZAR", "COMO TOCAS"};
         static const char *const VE[6] = {"1/32", "1/16", "1/8", "1/4", "1/16 TRESILLO", "1/8 TRESILLO"};
         static const char *const AC[4] = {"NO", "CADA 2", "CADA 3", "CADA 4"};
-        if (g->idx == 0) scpy(o, v ? MO[clampi(v - 1, 0, 4)] : "NO", cap);
+        if (g->idx == 0) scpy(o, !v ? "NO" : is_synth(b, t) ? MO[clampi(v - 1, 0, 4)] : "SÍ", cap);
         else if (g->idx == 1) scpy(o, VE[clampi(v, 0, 5)], cap);
         else if (g->idx == 2) { cati(o, v + 1, cap); scat(o, v ? " OCTAVAS" : " OCTAVA", cap); }
         else if (g->idx == 3) scpy(o, v ? "SÍ" : "NO", cap);
@@ -1283,6 +1750,37 @@ static void tfmt(fg_box_t *b, const tgt_t *g, int v, char *o, unsigned cap)
         else scpy(o, AC[clampi(v, 0, 3)], cap);
         return; }
     case TK_FX: fmt_fx(g->idx, v, o, cap); return;
+    case TK_TOCA: {
+        uint8_t hs[16];
+        unsigned nhs = held_steps(b, hs), md = toca_mode(b, t, nhs ? hs[0] : 255u);
+        if (g->idx == 0) scpy(o, TOCA_MO[clampi(v, 0, FGY_T_N - 1)], cap);
+        else if (g->idx == 3) scpy(o, TOCA_IN[clampi(v, 0, FGY_I_N - 1)], cap);
+        else if (g->idx == 1) {
+            static const char *const DV[4] = {"1/8", "1/16", "1/16 T", "1/32"};
+            if (md == FGY_T_ARPEGIO || md == FGY_T_PULSO) scpy(o, DV[clampi(v, 0, 127) * 4 / 128], cap);
+            else if (md >= FGY_T_ARRIBA && md <= FGY_T_ALTERNADO) { o[0] = 0; cati(o, v * 120 / 127, cap); scat(o, " MS", cap); }
+            else scpy(o, "SOLO RASGUEO, ARPEGIO Y PULSO", cap);
+        } else {
+            static const char *const AR[FGY_ARPS] = {"SUBE", "BAJA", "SUBE Y BAJA", "AZAR"};
+            if (md == FGY_T_PULSO) scpy(o, TOCA_PU[clampi(v, 0, FGY_PULSOS - 1)], cap);
+            else if (md == FGY_T_ARPEGIO) scpy(o, AR[clampi(v, 0, FGY_ARPS - 1)], cap);
+            else scpy(o, "SOLO PULSO Y ARPEGIO", cap);
+        }
+        return; }
+    case TK_ENV:
+        if (g->idx == 2) { cati(o, v * 100 / 127, cap); scat(o, "%", cap); }
+        else if (v >= 127 && g->idx == 1) scpy(o, "SIN CAÍDA", cap);
+        else if (v >= 127 && g->idx == 3) scpy(o, "LA DEL MOTOR", cap);
+        else fmt_ms(o, cap, g->idx == 0 ? fg_adsr_ms((unsigned)v) : fg_adsr_ms(v ? (unsigned)v : 1u));
+        return;
+    case TK_GATE: {
+        static const char *const RI[6] = {"1/8", "1/16", "1/32", "1/8 TRESILLO", "1/16 TRESILLO", "1/32 TRESILLO"};
+        static const char *const PI[4] = {"TODAS", "SIN BOMBO", "BATERÍA", "SINTES"};
+        if (g->idx == 0) { if (v) { scpy(o, "PATRÓN ", cap); cati(o, v, cap); } else scpy(o, "NO", cap); }
+        else if (g->idx == 1) scpy(o, RI[clampi(v, 0, 5)], cap);
+        else if (g->idx == 2) { cati(o, v * 100 / 127, cap); scat(o, "%", cap); }
+        else scpy(o, PI[clampi(v, 0, 3)], cap);
+        return; }
     case TK_SCL:
         if (g->idx == 0) { cati(o, v, cap); scat(o, " PASOS", cap); }
         else if (g->idx == 1) { scpy(o, SPEEDS[clampi(v, 0, 2)], cap); scat(o, "×", cap); }
@@ -1300,7 +1798,7 @@ static void tfmt(fg_box_t *b, const tgt_t *g, int v, char *o, unsigned cap)
     case TK_GLO:
         if (g->idx == 0) { cati(o, v, cap); scat(o, " BPM", cap); }
         else if (g->idx == 1) { cati(o, v, cap); scat(o, "%", cap); }
-        else if (g->idx == 2) { catsi(o, v, cap); scat(o, " ST", cap); }
+        else if (g->idx == 2) { scpy(o, NOTES[(v % 12 + 12) % 12], cap); scat(o, " (", cap); catsi(o, v, cap); scat(o, " ST)", cap); }
         else scpy(o, SCALEN[clampi(v, 0, 7)], cap);
         return;
     case TK_GLO2:
@@ -1308,6 +1806,25 @@ static void tfmt(fg_box_t *b, const tgt_t *g, int v, char *o, unsigned cap)
         else if (g->idx == 1) { static const char *const R[4] = {"NO", "ENTRA", "SALE", "ENTRA Y SALE"}; scpy(o, R[clampi(v, 0, 3)], cap); }
         else if (g->idx == 2) scpy(o, FG_LANG_NAME[clampi(v, 0, FG_LANGS - 1)], cap);
         else { static const char *const N[4] = {"NO", "ENTRAN", "SALEN", "LAS DOS"}; scpy(o, N[clampi(v, 0, 3)], cap); }
+        return;
+    case TK_GLO4:
+        if (g->idx == 1) { static const char *const M[3] = {"NO", "AL GRABAR", "SIEMPRE"}; scpy(o, M[clampi(v, 0, 2)], cap); }
+        else if (g->idx == 2) { o[0] = 0; cati(o, v, cap); }
+        else if (g->idx == 3) scpy(o, v ? "UN COMPÁS" : "NO", cap);
+        else scpy(o, v < 8 ? TN[v] : "NINGUNA", cap);
+        return;
+    case TK_FXP:
+        if (g->idx == 0) scpy(o, v ? "EN LA PÁGINA FX" : "AL SOSTENER FX", cap);
+        else if (g->idx == 1) scpy(o, v ? "PRENDE Y APAGA" : "MOMENTÁNEO", cap);
+        else if (g->idx == 2) { if (v) { scpy(o, "CANAL ", cap); cati(o, v, cap); } else scpy(o, "NO", cap); }
+        else if (v >= 128) scpy(o, "APRENDER", cap);
+        else { scpy(o, "NOTA ", cap); cati(o, v, cap); }
+        return;
+    case TK_GLO5: scpy(o, v ? "MEZCLA" : "8 PISTAS", cap); return;
+    case TK_FXL:
+        if (g->idx == 0) scpy(o, PERF[clampi(v, 0, FBX_FXC - 1)].name, cap);
+        else if (g->idx == 1) { scpy(o, "BLANCA ", cap); cati(o, v + 1, cap); }
+        else scpy(o, v ? "LOS 16 DE SIEMPRE" : "GIRA: LOS DE FÁBRICA", cap);
         return;
     case TK_GLO3:
         if (g->idx == 0) { static const char *const A[3] = {"1 SEG", "2 SEG", "NO QUITAR"}; scpy(o, A[clampi(v, 0, 2)], cap); }
@@ -1332,8 +1849,9 @@ static void turn(fg_box_t *b, unsigned k, int d)
     tgt_t g;
     { unsigned a = b->kmov[k] + (unsigned)(d < 0 ? -d : d) * 48u; b->kmov[k] = (uint16_t)(a > 256u ? 256u : a); }   /* el visual siente el giro */
     if (!target(b, k, &g)) {
-        if (paso_pg(b)) show_ov(b, g.label, "SOSTÉN UN PASO", 0);
+        if (paso_pg(b)) show_ov(b, g.label, "MANTÉN UN PASO", 0);
         else if (b->page == PG_ARP) show_ov(b, TN[b->sel], "SOLO SINTES", 0);
+        else if (b->page == PG_EDIT && b->pn == 2u) show_ov(b, g.label, "SOLO SINTES", -1);   /* (la percusión no se sostiene) */
         else show_ov(b, "LIBRE", "–", 0);
         return;
     }
@@ -1364,19 +1882,27 @@ static void turn(fg_box_t *b, unsigned k, int d)
     scpy(lab, g.label, sizeof lab);
     uint8_t hs[16];
     unsigned nhs = held_steps(b, hs);
-    if ((g.kind == TK_PLOCK || g.kind == TK_MLOCK) && nhs) {
+    if ((g.kind == TK_PLOCK || g.kind == TK_MLOCK || (g.kind == TK_TOCA && (g.idx == 0 || g.idx == 3))) && nhs) {
         scat(lab, " · LOCK", sizeof lab);
         for (unsigned i = 0; i < nhs && i < 3; i++) { scat(lab, " ", sizeof lab); cati(lab, hs[i] + 1, sizeof lab); }
     } else if (g.kind == TK_ARP && nhs) { scat(lab, " · PASO ", sizeof lab); cati(lab, hs[0] + 1, sizeof lab); }
     else if (g.kind == TK_CHAIN) { b->ov.until = 0; return; }   /* (la tabla de la CADENA ya lo dice) */
-    int nv = tget(b, &g);
+    else if (g.kind == TK_ENV && g.idx == 2 && b->s.env[b->sel][1] >= 127u) scat(lab, " · BAJA LA CAÍDA", sizeof lab);   /* (sin caída, el sostén no se oye) */
+    int nv = tget(b, &g), span = g.max - g.min, gh = -1;
+    if (g.kind == TK_PERFK && b->perf_last < 16u && ((b->perf_held >> b->perf_last) & 1u) && !((b->latch >> b->perf_last) & 1u)) {
+        scat(lab, " · REGRESA", sizeof lab);             /* (al soltar la blanca vuelve a la marca roja) */
+        gh = span ? (pk_sv[b->perf_last][g.idx] - g.min) * 256 / span : 0;
+    }
     tfmt(b, &g, nv, val, sizeof val);
-    int span = g.max - g.min;
     show_ov(b, lab, val, span ? (nv - g.min) * 256 / span : 0);
+    b->ov.ghost = (int16_t)gh;
+    if (g.kind == TK_GATE && b->s.gate[0]) b->ov.pat = FG_GATE_PAT[b->s.gate[0] - 1u];   /* (el patrón en dibujo, en lugar de la barra) */
+    if (g.kind == TK_TOCA && g.idx == 2 && toca_mode(b, b->sel, nhs ? hs[0] : 255u) == FGY_T_PULSO) b->ov.pat = FGY_PULSO[clampi(nv, 0, FGY_PULSOS - 1)];   /* (el pulso en dibujo) */
 }
 
 /* ---- perillas de arriba ---- */
-static void select_track(fg_box_t *b, unsigned t) { b->sel = (uint8_t)t; b->sp = 0; clear_acc(b); show_big(b); mark(b); }
+static void pn_fit(fg_box_t *b) { if (b->page == PG_EDIT && b->pn == 3u && !is_dub(b, b->sel)) b->pn = 0; }   /* (TOCAR es solo de DUB) */
+static void select_track(fg_box_t *b, unsigned t) { b->sel = (uint8_t)t; b->sp = 0; pn_fit(b); clear_acc(b); show_big(b); mark(b); }
 
 
 /* MUESTRA (bombo y caja hasta la 0.8) -> SAMPLE: el mismo sample, la misma altura y el mismo filtro. PEGADA sostenía
@@ -1408,9 +1934,9 @@ static void muestra_to_sample(unsigned t, const uint8_t *o, uint8_t *p)
     unsigned nv = isqrt(drive);
     p[7] = (uint8_t)(nv > 127u ? 127u : nv);
 }
-static void preset_p(unsigned t, unsigned m, const uint8_t *src, uint8_t *out)
+static void preset_p(const fg_box_t *b, unsigned t, unsigned m, const uint8_t *src, uint8_t *out)
 {
-    if (t < 2u && m == DSAMPLE) muestra_to_sample(t, src, out); else fg_copy(out, src, 8);
+    if (t < 2u && eid(b, t, m) == E_SAMPLE) muestra_to_sample(t, src, out); else fg_copy(out, src, 8);
 }
 /* un lock o una automatización de MUESTRA: qué perilla de SAMPLE es (255: ninguna) y su valor con el resto del sonido.
  * Un lock de MUESTRA lockea las perillas de SAMPLE que salen de esa (PEGADA: CAÍDA y NIVEL) */
@@ -1426,15 +1952,19 @@ static void muestra_locks(unsigned t, const uint8_t *base, uint8_t *lk)
     for (unsigned i = 0; i < 8; i++) lk[i] = has & DEP[i] ? p[i] : FG_NONE;
 }
 
+/* un sonido guardado sirve en cualquier pista con el mismo motor (cualquier motor en cualquier pista); SAMPLE, solo en la
+ * misma familia de pistas (1–4 o 5–8), porque ahí sus perillas son otras */
+static int ub_for(unsigned k, unsigned t, unsigned id)
+{
+    return UB[k].m == id && (id != E_SAMPLE || (UB[k].key < 4u) == (t < 4u));
+}
 static unsigned presets_of(fg_box_t *b, unsigned t, const preset_t **fac, unsigned *nfac)
 {
-    unsigned m = b->s.model[t];
-    unsigned c = CAND[t][m % FBX_NM];
-    if (c == CN_PLACA) { *fac = PR_PLACA; *nfac = NP_(PR_PLACA); }
-    else if (c != CN_OLD) { *fac = PR_C[c].p; *nfac = PR_C[c].n; }
-    else if (is_synth(t)) { *fac = PR_Y[m % FGY_MODELS]; *nfac = PRN_Y[m % FGY_MODELS]; } else { *fac = PR_D[t][m % 3u]; *nfac = PRN_D[t][m % 3u]; }
+    unsigned id = EID(b, t);
+    *fac = ENG[id].pr; *nfac = ENG[id].npr;
+    if (id == E_SAMPLE) { *fac = t == 0 ? PR_KMUESTRA : t == 1 ? PR_SMUESTRA : 0; *nfac = t == 0 ? NP_(PR_KMUESTRA) : t == 1 ? NP_(PR_SMUESTRA) : 0; }
     unsigned nu = 0;
-    for (unsigned i = 0; i < UBN; i++) if (UB[i].key == t && UB[i].m == m) nu++;
+    for (unsigned i = 0; i < UBN; i++) if (ub_for(i, t, id)) nu++;
     return nu;
 }
 /* SAMPLE: cada sample (de fábrica y TUYOS) también es un preset: el sonido de ahora con ese sample en la perilla SAMPLE,
@@ -1452,9 +1982,9 @@ static const char *preset_at(fg_box_t *b, unsigned t, unsigned i, uint8_t *out)
     const preset_t *fac; unsigned nfac;
     presets_of(b, t, &fac, &nfac);
     if (b->s.has_edited[t] & (1u << m)) { if (i == 0) { fg_copy(out, b->s.edited[t][m], 8); return "EDITADO"; } i--; }
-    if (i == 0) { fg_copy(out, defp(t, m), 8); return "INICIAL"; }
+    if (i == 0) { fg_copy(out, defp(b, t, m), 8); return "INICIAL"; }
     i--;
-    if (i < nfac) { preset_p(t, m, fac[i].p, out); return fac[i].name; }
+    if (i < nfac) { preset_p(b, t, m, fac[i].p, out); return fac[i].name; }
     i -= nfac;
     if (is_samp(b, t))
         for (unsigned v = 0; v < FGSB_END; v++) {
@@ -1463,7 +1993,7 @@ static const char *preset_at(fg_box_t *b, unsigned t, unsigned i, uint8_t *out)
             i--;
         }
     for (unsigned k = 0; k < UBN; k++)
-        if (UB[k].key == t && UB[k].m == m) { if (i == 0) { fg_copy(out, UB[k].p, 8); return UB[k].name; } i--; }
+        if (ub_for(k, t, EID(b, t))) { if (i == 0) { fg_copy(out, UB[k].p, 8); return UB[k].name; } i--; }
     return "";
 }
 static unsigned preset_count(fg_box_t *b, unsigned t)
@@ -1489,15 +2019,22 @@ static void ub_flush(fg_box_t *b)
 static void dev_flush(fg_box_t *b)
 {
     if (!dev_dirty || !b->store_write || b->playing) return;
-    uint8_t d[5] = {1, fg_lang, (uint8_t)((b->avisos & 3u) | (b->ubic ? 0u : 4u) | (b->tip_seen ? 8u : 0u)), b->mch, b->msrc};   /* [versión][idioma][avisos, sin franja, gestos vistos][CANAL][ENTRADA] */
+    uint8_t d[10] = {1, fg_lang, (uint8_t)((b->avisos & 3u) | (b->ubic ? 0u : 4u) | (b->tip_seen ? 8u : 0u)), b->mch, b->msrc,   /* [versión][idioma][avisos, sin franja, gestos vistos][CANAL][ENTRADA] */
+                    (uint8_t)(b->fxtoque | b->metro << 1 | b->cuenta << 3 | b->fxmode << 4), b->pad_ch, b->pad_note, b->mvol, b->usbmix};   /* [TOQUE, METRÓNOMO, CUENTA, TECLAS][PADS MIDI][PRIMER PAD][VOL. CLIC][AUDIO USB] */
     if (!b->store_write(FBX_DEV_SLOT, d, sizeof d)) dev_dirty = 0; else b->retry_ms = b->now + 30000u;
 }
 static void dev_load(fg_box_t *b)
 {
-    uint8_t d[8]; uint32_t n = 0;
+    uint8_t d[12]; uint32_t n = 0;
     if (b->store_read && !b->store_read(FBX_DEV_SLOT, d, sizeof d, &n) && n >= 2u && d[0] == 1u && d[1] < FG_LANGS) fg_lang = d[1];
     if (n >= 3u && d[0] == 1u) { b->avisos = (d[2] & 3u) <= 2u ? d[2] & 3u : 1u; b->ubic = !(d[2] & 4u); b->tip_seen = (d[2] & 8u) != 0; }
     if (n >= 5u && d[0] == 1u) { b->mch = d[3] <= FBX_CH_SEL ? d[3] : 0u; b->msrc = d[4] <= 2u ? d[4] : 0u; }   /* (0.10.4) */
+    if (n >= 9u && d[0] == 1u) {                         /* (0.11) */
+        b->fxtoque = d[5] & 1u; b->metro = (d[5] >> 1 & 3u) <= 2u ? d[5] >> 1 & 3u : 0u; b->cuenta = d[5] >> 3 & 1u; b->fxmode = d[5] >> 4 & 1u;
+        b->pad_ch = d[6] <= 16u ? d[6] : 0u; b->pad_note = d[7] & 127u; b->mvol = d[8] & 127u;
+    }
+    if (n >= 10u && d[0] == 1u) b->usbmix = d[9] & 1u;
+
     b->ck_filt = b->msrc; b->och = (uint8_t)out_base(b);   /* (antes de que arranque el audio) */
 }
 /* el banco desde un búfer (la flash o la app); 0 = bien */
@@ -1519,6 +2056,15 @@ static int ub_from(const uint8_t *q, uint32_t n)
             if (UB[i].key < 2u && UB[i].m == DSAMPLE) { uint8_t o[8]; fg_copy(o, UB[i].p, 8); muestra_to_sample(UB[i].key, o, UB[i].p); }
         ub_dirty = 1;
     }
+    if (v1 || (q[0] & 0x7Fu) < 4u) {                      /* hasta la v3: el lugar del motor; ahora, el motor */
+        unsigned j = 0;
+        for (unsigned i = 0; i < UBN; i++) if (UB[i].key < 8u && UB[i].m < FBX_NM && DEFMAP[UB[i].key][UB[i].m] < E_N) { UB[i].m = DEFMAP[UB[i].key][UB[i].m]; UB[j++] = UB[i]; }
+        UBN = (uint8_t)j; ub_dirty = 1;
+    }
+    if (v1 || (q[0] & 0x7Fu) < 5u) {                      /* hasta la v4: TIPO de DUB con 8 acordes */
+        for (unsigned i = 0; i < UBN; i++) if (UB[i].m == E_DUB) UB[i].p[1] = (uint8_t)fg_synth_dub_tipo_v11(UB[i].p[1]);
+        ub_dirty = 1;
+    }
     return 0;
 }
 static void ub_load(fg_box_t *b)
@@ -1533,6 +2079,7 @@ static void ub_merge(fg_box_t *b)
 {
     for (unsigned i = 0; i < b->nupre; i++) {
         const fbx_upre_t *u = &b->upre[i];
+        if (u->m >= E_N) continue;
         int dup = 0;
         for (unsigned k = 0; k < UBN; k++) if (UB[k].key == u->key && UB[k].m == u->m && same(UB[k].p, u->p, 8)) dup = 1;
         if (!dup && UBN < FBX_UBANK) { UB[UBN++] = *u; ub_dirty = 1; }
@@ -1546,7 +2093,7 @@ static int ub_shown(fg_box_t *b, unsigned t, unsigned m)
     presets_of(b, t, &fac, &nfac);
     int i = (int)b->preset_idx[t][m] - (int)((b->s.has_edited[t] >> m) & 1u) - 1 - (int)nfac;
     if (i < 0) return -1;
-    for (unsigned k = 0; k < UBN; k++) if (UB[k].key == t && UB[k].m == m && i-- == 0) return (int)k;
+    for (unsigned k = 0; k < UBN; k++) if (ub_for(k, t, eid(b, t, m)) && i-- == 0) return (int)k;
     return -1;
 }
 
@@ -1565,11 +2112,11 @@ static void save_sound(fg_box_t *b)
         while (j && nm[j - 1] == ' ') j--;
         nm[j] = 0; scat(nm, " ", sizeof nm); scat(nm, num, sizeof nm);
         int used = 0;
-        for (unsigned k = 0; k < UBN; k++) if (UB[k].key == t && UB[k].m == m && seq(UB[k].name, nm)) used = 1;
+        for (unsigned k = 0; k < UBN; k++) if (ub_for(k, t, EID(b, t)) && seq(UB[k].name, nm)) used = 1;
         if (!used) break;
     }
     fbx_upre_t *u = &UB[UBN++];
-    u->key = (uint8_t)t; u->m = (uint8_t)m;
+    u->key = (uint8_t)t; u->m = (uint8_t)EID(b, t);
     scpy(u->name, nm, sizeof u->name);
     fg_copy(u->p, P(b, t), 8);
     b->preset_idx[t][m] = (uint8_t)(preset_count(b, t) - 1u);   /* queda a la vista: el último de la lista */
@@ -1631,10 +2178,10 @@ static void rand_sound(fg_box_t *b)
     const preset_t *fac; unsigned nfac;
     presets_of(b, t, &fac, &nfac);
     uint8_t base[8];
-    if (nfac) preset_p(t, m, fac[rr(b, nfac)].p, base); else fg_copy(base, defp(t, m), 8);
+    if (nfac) preset_p(b, t, m, fac[rr(b, nfac)].p, base); else fg_copy(base, defp(b, t, m), 8);
     for (unsigned j = 0; j < 8; j++) o[j] = (uint8_t)clampi(base[j] + (int)rr(b, 41) - 20, 0, 127);
     o[7] = p[7];
-    if (is_synth(t)) o[0] = p[0];
+    if (is_rel(b, t)) o[0] = p[0];
     if (is_samp(b, t)) { o[1] = p[1]; o[6] = p[6]; }        /* SAMPLE: el mismo sample y el mismo MODO */
     for (unsigned j = 0; j < 8; j++) { b->s.p[t][m][j] = o[j]; send_param(b, t, m, j); }
     clear_acc(b);
@@ -1722,10 +2269,11 @@ static void rand_rhythm(fg_box_t *b)
 static void init_sound(fg_box_t *b)
 {
     unsigned t = b->sel, m = b->s.model[t];
-    if (!same(P(b, t), defp(t, m), 8)) { fg_copy(b->s.edited[t][m], P(b, t), 8); b->s.has_edited[t] |= (uint16_t)(1u << m); }
-    for (unsigned j = 0; j < 8; j++) { b->s.p[t][m][j] = defp(t, m)[j]; send_param(b, t, m, j); }
+    if (!same(P(b, t), defp(b, t, m), 8)) { fg_copy(b->s.edited[t][m], P(b, t), 8); b->s.has_edited[t] |= (uint16_t)(1u << m); }
+    for (unsigned j = 0; j < 8; j++) { b->s.p[t][m][j] = defp(b, t, m)[j]; send_param(b, t, m, j); }
     b->preset_idx[t][m] = (uint8_t)((b->s.has_edited[t] >> m) & 1u);
     b->s.azar[t] = 0; post(b, M_AZAR, t, 0, 0, 0);
+    { static const uint8_t E0[4] = {0, 127, 127, 127}; fg_copy(b->s.env[t], E0, 4); send_env(b, t); }   /* (y su envolvente, sin hacer nada) */
     b->pn = 0; clear_acc(b);
     char lab[44]; scpy(lab, TN[t], sizeof lab); scat(lab, " · ", sizeof lab); scat(lab, MN(b, t), sizeof lab);
     show_ov(b, lab, "INICIALIZADO", 256);
@@ -1760,13 +2308,14 @@ static void reset_mix(fg_box_t *b)
     unsigned t = b->sel;
     static const uint8_t M2[4] = {64, 0, 0, 64};               /* FILTRO abierto, sin ANCHO ni SATURA, SIDECHAIN de siempre */
     for (unsigned i = 0; i < 4; i++) { b->s.mix[t][i] = MIX0[t][i]; post(b, M_MIX, t, i, 0, MIX0[t][i]); }
-    for (unsigned i = 0; i < 4; i++) { b->s.mix2[t][i] = t == 0 && i == 3 ? 0 : M2[i]; post(b, M_MIX, t, 4 + i, 0, b->s.mix2[t][i]); }
+    for (unsigned i = 0; i < 4; i++) { b->s.mix2[t][i] = t == sc_src(b) && i == 3 ? 0 : M2[i]; post(b, M_MIX, t, 4 + i, 0, b->s.mix2[t][i]); }
     show_ov(b, TN[t], "MEZCLA INICIAL", 256); mark(b);
 }
 static void reset_fx(fg_box_t *b)
 {
     for (unsigned i = 0; i < 8; i++) { b->s.fx[i] = FXDEF[i]; post(b, M_FX, 0, i, 0, FXDEF[i]); }
     b->perf = b->latch = b->perf_held = 0; send_perf(b);   /* (y los de performance, apagados) */
+    b->s.gate[0] = 0; b->s.gate[1] = 1; b->s.gate[2] = 127; b->s.gate[3] = 0; send_gate(b);   /* (y el gate con patrones) */
     show_ov(b, "EFECTOS", "INICIALIZADOS", 256); mark(b);
 }
 static void reset_lfo(fg_box_t *b)
@@ -1786,15 +2335,14 @@ static void reset_glo(fg_box_t *b)
 /* SOSTENER sin ARP: lo que se soltó deja de sonar (otra nota, o SOSTENER apagado) */
 static void hold_release(fg_box_t *b, unsigned t)
 {
-    if (!is_synth(t)) return;
-    for (unsigned j = 0; j < 16u; j++) if (b->hold_k[t - 4] >> j & 1u) post(b, M_NOTEOFF, t, 128u + j, 0, 0);
-    b->hold_k[t - 4] = 0;
+    if (t >= 8u) return;
+    for (unsigned j = 0; j < 16u; j++) if (b->hold_k[t] >> j & 1u) post(b, M_NOTEOFF, t, 128u + j, 0, 0);
+    b->hold_k[t] = 0;
 }
 /* ARP 1 s: el arpegiador de la pista apagado y como al empezar (SOSTENER también: lo sostenido se calla) */
 static void reset_arp(fg_box_t *b)
 {
     unsigned t = b->sel;
-    if (!is_synth(t)) return;
     static const uint8_t A0[4] = {0, 1, 0, 0}, A2[4] = {64, 0, 100, 0};
     b->s.arp_on &= (uint8_t)~(1u << t);
     fg_copy(b->s.arp[t], A0, 4); fg_copy(b->s.arp2[t], A2, 4);
@@ -1824,11 +2372,12 @@ static void move_steps(fg_box_t *b, int d)
 
 /* ---- deshacer / rehacer: el sonido de las pistas y el patrón que se estaba editando ---- */
 #define PACK_MAGIC 0x31424746u                           /* "FGB1" */
-#define PACK_VER 9u                                      /* 9 (0.10): 16 motores por pista (los nuevos); 8: el sonido de cada patrón y ARP pág. 2; 7 (0.9): SAMPLE y RELOJ (migrate_v6); 6: golpes sueltos en máscaras, GOLPES a mano solo si hay */
+#define PACK_VER 13u                                     /* 13: los FX de cada blanca (FX pág. 5 LUGARES); 12 (0.11 e): TOCAR de DUB (canción y sonido de cada patrón) y TIPO con 9 posiciones; 11 (0.11): la envolvente de EDIT pág. 3 y el gate con patrones */
+                                                         /* 10 (0.10): el motor de cada lugar (s.eng), la fuente del SIDECHAIN y el ARP de las pistas 1–4 en el sonido de cada patrón; 9 (0.10): 16 motores por pista (los nuevos); 8: el sonido de cada patrón y ARP pág. 2; 7 (0.9): SAMPLE y RELOJ (migrate_v6); 6: golpes sueltos en máscaras, GOLPES a mano solo si hay */
 static uint32_t enc_track(const fg_track_t *tr, uint8_t *buf, uint32_t cap);
 static int dec_track(fg_track_t *tr, const uint8_t *buf, uint32_t len, uint32_t *n, unsigned ver);
 /* (de las perillas de los motores, solo las del motor de cada pista: las de los demás no cambian con lo que se deshace) */
-#define SNAP_SOUND(X) X(model) X(mix) X(mix2) X(fx) X(lfo) X(lfo2) X(azar) X(scl2) X(arp) X(arp2)
+#define SNAP_SOUND(X) X(model) X(mix) X(mix2) X(fx) X(lfo) X(lfo2) X(azar) X(scl2) X(arp) X(arp2) X(env) X(gate) X(duck_src) X(toca)
 static uint32_t snap_take(fg_box_t *b, uint8_t *o)
 {
     uint32_t n = 0, cap = FBX_UNDO_SZ;
@@ -1837,8 +2386,12 @@ static uint32_t snap_take(fg_box_t *b, uint8_t *o)
     o[n++] = (uint8_t)p; o[n++] = b->s.arp_on;
     SNAP_SOUND(PUTF)
 #undef PUTF
-    if (n + 64u + 16u > cap) return 0;
+    if (n + 64u + 16u + 1u > cap) return 0;
     for (unsigned t = 0; t < 8; t++) { fg_copy(o + n, b->s.p[t][b->s.model[t] % FBX_NM], 8); n += 8; }
+    { uint32_t k0 = n++, k = 0;                           /* el motor de cada lugar: lo distinto del mapa de siempre */
+      for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < FBX_NM; m++)
+          if (b->s.eng[t][m] != DEFMAP[t][m]) { if (n + 2u + 16u > cap) return 0; o[n++] = (uint8_t)(t << 4 | m); o[n++] = b->s.eng[t][m]; k++; }
+      o[k0] = (uint8_t)k; }
     fg_copy(o + n, b->s.eu[p], 16); n += 16;
     for (unsigned t = 0; t < 8; t++) { uint32_t k = enc_track(&b->Q.pat[p].tr[t], o + n, cap - n); if (!k) return 0; n += k; }
     return n;
@@ -1855,6 +2408,8 @@ static void snap_restore(fg_box_t *b, const uint8_t *o, uint32_t len)
     SNAP_SOUND(GETF)
 #undef GETF
     for (unsigned t = 0; t < 8; t++) { fg_copy(b->s.p[t][b->s.model[t] % FBX_NM], o + n, 8); n += 8; }
+    fg_copy(b->s.eng, DEFMAP, sizeof b->s.eng);
+    for (unsigned k = o[n++]; k; k--, n += 2) b->s.eng[o[n] >> 4][o[n] & 15u] = o[n + 1];
     kit_take(&b->s, &b->kit[p]);                          /* (el sonido es del patrón del estado; se ve el de ahora) */
     kit_put(&b->s, &b->kit[b->s.cur]);
     fg_copy(b->s.eu[p], o + n, 16); n += 16;
@@ -1892,7 +2447,18 @@ static void undo_step(fg_box_t *b, int redo)
 /* ---- botones ----
  * Un toque abre la página del botón encima de lo que haya (ENV también sobre SEQ); otro toque, su segunda página.
  * Mantener 1 s vacía o regresa a como al empezar lo de esa página. HOME + otro botón es su segunda función. */
-static const uint8_t PAGES_N[PG_N] = {2, 2, 2, 3, 2, 3, 1, 2, 1, 1, 1};   /* (SCL pág. 3: lo de cada paso) */
+static const uint8_t PAGES_N[PG_N] = {3, 2, 5, 3, 2, 4, 1, 2, 1, 1, 1};   /* (SCL pág. 3: lo de cada paso; EDIT pág. 3 la envolvente; FX pág. 3 el gate; GLO pág. 4 el SIDECHAIN) */
+static unsigned pages_n(const fg_box_t *b, unsigned pg) { return pg == PG_EDIT && is_dub(b, b->sel) ? 4u : pg == PG_GLO && b->usb_mt ? 5u : PAGES_N[pg]; }   /* (DUB: EDIT pág. 4, TOCAR) */
+/* el nombre de la página como lo dice su botón, y en cuál de sus páginas estás (para la etiqueta de abajo) */
+int fbx_page_tag(const fg_box_t *b, char *o, unsigned cap, unsigned *pn, unsigned *np)
+{
+    static const char *const N[PG_N] = {"EDIT", "ENV", "FX", "SCL", "LFO", "GLO", 0, "ARP", "SEQ", 0, 0};
+    unsigned pg = b->page < PG_N ? b->page : PG_EDIT;
+    if (!N[pg]) return 0;
+    scpy(o, N[pg], cap);
+    *np = pages_n(b, pg); *pn = b->pn < *np ? b->pn : 0;
+    return 1;
+}
 static int page_of(unsigned id)
 {
     switch (id) {
@@ -1903,9 +2469,9 @@ static int page_of(unsigned id)
 }
 static void set_page(fg_box_t *b, unsigned pg)
 {
-    if (b->page == pg && PAGES_N[pg] > 1) b->pn = (uint8_t)((b->pn + 1u) % PAGES_N[pg]);
+    if (b->page == pg && pages_n(b, pg) > 1) b->pn = (uint8_t)((b->pn + 1u) % pages_n(b, pg));
     else { b->page = (uint8_t)pg; b->pn = 0; }
-    b->at_home = 0; b->arm = 0;
+    b->at_home = 0; b->arm = 0; b->fxlive = pg == PG_FX;
     clear_acc(b);
     int any = 0;
     for (unsigned k = 0; k < 4; k++) { tgt_t g; g.label = 0; int ok = target(b, k, &g); any |= ok || (g.label && paso_pg(b)); scpy(b->names[k], ok || paso_pg(b) ? g.label : "–", sizeof b->names[k]); }
@@ -1914,12 +2480,12 @@ static void set_page(fg_box_t *b, unsigned pg)
 /* HOME: al visual (las perillas, a EDIT); otro toque, los PATRONES */
 static void go_home(fg_box_t *b)
 {
-    b->page = PG_EDIT; b->pn = 0; b->at_home = 1; b->arm = 0;
+    b->page = PG_EDIT; b->pn = 0; b->at_home = 1; b->arm = 0; b->fxlive = 0;
     b->ov.until = 0; b->names_until = 0; b->big_until = 0; clear_acc(b);
 }
 static void open_view(fg_box_t *b, unsigned pg)
 {
-    b->page = (uint8_t)pg; b->pn = 0; b->at_home = 0; b->arm = 0;
+    b->page = (uint8_t)pg; b->pn = 0; b->at_home = 0; b->arm = 0; b->fxlive = 0;
     b->ov.until = 0; b->names_until = 0; b->big_until = 0; clear_acc(b);
 }
 
@@ -1952,6 +2518,48 @@ static void long_press(fg_box_t *b)
     }
 }
 
+/* (#12, fase 4) ALGO: primero los motores de la familia de la pista, como siempre (con su SAMPLE al final), y después
+ * los de las demás, en orden fijo: bombo, caja, metal, perc, sinte. Cada motor una vez (PLACA es de METAL) */
+static const char *const FAMN[5] = {"BOMBO", "CAJA", "METAL", "PERC", "SINTE"};
+static unsigned fam_of(unsigned t, unsigned id) { unsigned hm, h = home_of(id == E_SAMPLE ? t : 0u, id, &hm); return h < 4u ? h : 4u; }
+static unsigned algo_list(unsigned t, uint8_t *o)
+{
+    unsigned n = 0, f0 = t < 4u ? t : 4u, fl[5] = {f0, 0, 0, 0, 0};
+    for (unsigned f = 0, j = 1; f < 5u; f++) if (f != f0) fl[j++] = f;
+    for (unsigned j = 0; j < 5u; j++) {
+        unsigned f = fl[j], r = f < 4u ? f : 4u;
+        for (unsigned k = 0; k < nord(r); k++) {
+            unsigned id = DEFMAP[r][ord_at(r, k)], i = 0;
+            if (id >= E_N || (id == E_SAMPLE && j)) continue;
+            while (i < n && o[i] != id) i++;
+            if (i == n) o[n++] = (uint8_t)id;
+        }
+    }
+    return n;
+}
+/* el lugar de la pista t para el motor id: el que ya lo tiene; si no, uno vacío; si no, uno que ningún patrón use (primero
+ * uno con sus perillas de fábrica; si no, se olvidan: forgot). -1: los 16 lugares los usan los patrones (PISTA LLENA) */
+static int take_slot(fg_box_t *b, unsigned t, unsigned id, int *forgot)
+{
+    uint32_t use = 1u << (b->s.model[t] % FBX_NM);
+    int best = -1, lvl = 3;
+    *forgot = 0;
+    for (unsigned m = 0; m < FBX_NM; m++) if (b->s.eng[t][m] == id) return (int)m;
+    for (unsigned p = 0; p < FBX_NP; p++) if (p != b->s.cur) use |= 1u << (b->kit[p].model[t] % FBX_NM);
+    for (unsigned m = 0; m < FBX_NM; m++) {
+        int l = b->s.eng[t][m] >= E_N ? 0 : (use >> m) & 1u ? 3 : ((b->s.has_edited[t] >> m) & 1u) || !same(b->s.p[t][m], defp(b, t, m), 8) ? 2 : 1;
+        if (l < lvl) { lvl = l; best = (int)m; }
+    }
+    if (best < 0) return -1;
+    *forgot = lvl == 2;
+    b->s.eng[t][best] = (uint8_t)id;
+    fg_copy(b->s.p[t][best], defe(t, id), 8);
+    b->s.has_edited[t] &= (uint16_t)~(1u << best);
+    b->preset_idx[t][best] = 0;
+    for (unsigned i = 0; i < 8; i++) send_param(b, t, (unsigned)best, i);
+    return best;
+}
+
 void fg_box_enc(fg_box_t *b, unsigned role, int d)
 {
     if (!d) return;
@@ -1962,14 +2570,26 @@ void fg_box_enc(fg_box_t *b, unsigned role, int d)
     b->used_btn |= (uint16_t)(b->down & LONG_BTNS);   /* girar con el botón apretado no es mantenerlo */
     unsigned t = b->sel;
     switch (role) {
-    case FE_SELECT: select_track(b, (unsigned)((int)t + (d > 0 ? 1 : -1) + 8) % 8u); audition(b, -1); return;
+    case FE_SELECT: b->fxlive = 0; select_track(b, (unsigned)((int)t + (d > 0 ? 1 : -1) + 8) % 8u); audition(b, -1); return;
     case FE_ALGO: {
-        unsigned n = nord(t), k = (ord_of(t, b->s.model[t]) + (d > 0 ? 1u : n - 1u)) % n;   /* en el orden de ALGO */
-        b->s.model[t] = (uint8_t)ord_at(t, k);
+        uint8_t L[E_N];
+        unsigned n = algo_list(t, L), k = 0, cur = EID(b, t);
+        int m = -1, forgot = 0;
+        while (k < n && L[k] != cur) k++;
+        if (k == n) k = d > 0 ? n - 1u : 0u;
+        for (unsigned tries = 0; m < 0 && tries < n; tries++) {   /* (PISTA LLENA: se salta a los que ya tienen lugar) */
+            k = (k + (d > 0 ? 1u : n - 1u)) % n;
+            m = take_slot(b, t, L[k], &forgot);
+        }
+        char lab[32]; scpy(lab, TN[t], sizeof lab);
+        if (m < 0) { scat(lab, " · MOTOR", sizeof lab); show_ov(b, lab, "PISTA LLENA", -1); return; }
+        b->s.model[t] = (uint8_t)m;
         post(b, M_MODEL, t, b->s.model[t], 0, 0);
-        clear_acc(b);
-        char lab[32]; scpy(lab, TN[t], sizeof lab); scat(lab, " · MOTOR", sizeof lab);
-        show_ov(b, lab, MN(b, t), n > 1 ? (int)(k * 256u / (n - 1u)) : 0);
+        pn_fit(b); clear_acc(b);
+        unsigned f = fam_of(t, L[k]);
+        scat(lab, " · ", sizeof lab); scat(lab, f == (t < 4u ? t : 4u) ? "MOTOR" : FAMN[f], sizeof lab);
+        if (forgot) show_ov(b, "PERILLAS DE FÁBRICA", MN(b, t), -1);   /* (el lugar que se reusó tenía otras) */
+        else show_ov(b, lab, MN(b, t), n > 1 ? (int)(k * 256u / (n - 1u)) : 0);
         audition(b, -1); mark(b);
         return; }
     case FE_PRESET:
@@ -2044,9 +2664,9 @@ void fg_box_button(fg_box_t *b, unsigned id, int down)
                 b->s.chain_on = 1; b->crow_cur = 0;
                 send_chain(b, 1);
                 mark(b);
-            } else if (!(b->used_btn & (1u << FB_HOME))) {
-                if (b->page == PG_PATS) go_home(b);
-                else if (b->at_home) open_view(b, PG_PATS);
+            } else if (!(b->used_btn & (1u << FB_HOME))) {   /* primero el visual completo, sin nada encima; ya ahí, los PATRONES */
+                int limpio = b->at_home && b->page == PG_EDIT && b->now >= b->ov.until && b->now >= b->names_until && b->now >= b->big_until;
+                if (limpio) open_view(b, PG_PATS);
                 else go_home(b);
             }
             break;
@@ -2074,6 +2694,12 @@ void fg_box_button(fg_box_t *b, unsigned id, int down)
     b->press_ms[id] = b->now;
     b->long_done &= (uint16_t)~(1u << id);
     if (id != FB_HOME && held(b, FB_HOME) && home_combo(b, id)) return;
+    if (id == FB_SEQ && held(b, FB_FX)) {               /* FX + SEQ: los efectos fijos en las blancas; otra vez, pasos */
+        b->fxfijo ^= 1u; b->nhw = 0;
+        b->used_btn |= (uint16_t)((1u << FB_FX) | (1u << FB_SEQ));
+        show_ov(b, "FX", b->fxfijo ? "FIJOS EN LAS BLANCAS" : "PASOS", -1);
+        return;
+    }
     int pg = page_of(id);
     if (pg >= 0) {
         uint8_t hs[16];
@@ -2092,7 +2718,7 @@ void fg_box_button(fg_box_t *b, unsigned id, int down)
             if (b->seqmode) { b->seqmode = 0; b->oct = 0; b->nhw = 0; }
         }
         set_page(b, (unsigned)pg);
-        if (pg == PG_ARP && !is_synth(b->sel)) show_ov(b, TN[b->sel], "TOCAR", -1);
+        if (pg == PG_ARP && !is_synth(b, b->sel)) show_ov(b, TN[b->sel], "REPETIR NOTA", -1);
         return;
     }
     switch (id) {
@@ -2102,17 +2728,20 @@ void fg_box_button(fg_box_t *b, unsigned id, int down)
         if (b->save_open) { open_view(b, PG_SLOTS); auto_save(b); }
         break;
     case FB_SEQ:                                         /* las blancas son pasos; otro toque, lo de cada paso */
+        b->fxlive = 0;                                   /* (en FX con TECLAS: las blancas regresan a pasos) */
+        if (b->fxfijo) { b->fxfijo = 0; show_ov(b, "SEQ", "PASOS", -1); break; }   /* (fijos: solo los quita) */
         if (paso_pg(b)) set_page(b, PG_EDIT);
+        else if (b->seqmode && b->at_home) { b->at_home = 0; show_ov(b, "SEQ", "PASOS", -1); }   /* después de HOME: regresa la secuencia */
         else if (b->seqmode && !keys_page(b) && b->page != PG_ARP) { b->page = PG_SCL; b->pn = 1; set_page(b, PG_SCL); }   /* SEQ otra vez: SCL pág. 3, donde ahora vive */
         else {
-            b->seqmode = 1; b->oct = 0;
+            b->seqmode = 1; b->oct = 0; b->at_home = 0;     /* (la rejilla en lugar del visual; HOME regresa al visual) */
             if (keys_page(b) || b->page == PG_ARP) set_page(b, PG_EDIT);
             show_ov(b, "SEQ", "PASOS", -1);
         }
         break;
     case FB_PLAY:
         b->playing ^= 1u;
-        post(b, M_PLAY, 0, 0, 0, b->playing);
+        post(b, M_PLAY, 0, 0, 0, b->playing && b->rec && b->cuenta && !b->ck_on ? 2 : b->playing);   /* (REC con CUENTA: un compás de clics antes) */
         break;
     case FB_OCTDN: case FB_OCTUP: {
         int d = id == FB_OCTDN ? -1 : 1;
@@ -2136,20 +2765,24 @@ static void play_note(fg_box_t *b, unsigned i)
 {
     unsigned t = b->sel;
     int lk;
-    if (is_synth(t)) {
+    if (is_synth(b, t)) {
         unsigned sc = b->s.scale & 7u, n = SCALE_N[sc];
         int semi = SCALE_I[sc][i % n] + 12 * (int)(i / n) + 12 * b->oct;
+        if (sc && is_rel(b, t)) {                        /* con escala, la tecla 1 es la tónica de GLO más cerca de la NOTA */
+            int m = semi_of(P(b, t)[0]) % 12;            /* (SAMPLE ya va desde C: su nota es la AFINACIÓN) */
+            semi -= m > 6 ? m - 12 : m;
+        }
         lk = clampi(64 + semi, 0, 127);
     } else lk = (int)(i * 8u + 4u);
     b->kt[i] = (uint8_t)t;
     b->arp_w &= (uint16_t)~(1u << i);
-    if (is_synth(t) && ((b->s.arp_on >> t) & 1u)) { b->arp_w |= (uint16_t)(1u << i); post(b, M_ARPKEY, t, 128u + i, (unsigned)lk, 1); return; }   /* al arpegiador */
-    if (is_synth(t) && b->s.arp[t][3] && b->hold_k[t - 4]) {   /* SOSTENER: una nota nueva (sin otra sostenida a mano) suelta las de antes */
+    if ((b->s.arp_on >> t) & 1u) { b->arp_w |= (uint16_t)(1u << i); post(b, M_ARPKEY, t, 128u + i, (unsigned)lk, 1); return; }   /* al arpegiador (o NOTE REPEAT) */
+    if (is_rel(b, t) && b->s.arp[t][3] && b->hold_k[t]) {   /* SOSTENER: una nota nueva (sin otra sostenida a mano) suelta las de antes */
         int other = 0;
         for (unsigned j = 0; j < 16u; j++) if (j != i && (b->wdown >> j & 1u) && b->kt[j] == t) other = 1;
         if (!other) hold_release(b, t);
     }
-    post(b, M_TRIG, t, 110, (unsigned)lk, is_synth(t) ? (int32_t)(0x100u | (128u + i)) : 0);   /* el sinte suena mientras se sostiene */
+    post(b, M_TRIG, t, 110, (unsigned)lk, is_rel(b, t) ? (int32_t)(0x100u | (128u + i)) : 0);   /* el sinte suena mientras se sostiene */
     if (b->rec) {
         fg_track_t *tr = TRK(b);
         unsigned s;
@@ -2193,24 +2826,51 @@ static void copy_pattern(fg_box_t *b, unsigned from, unsigned to)
 static void perf_tira(fg_box_t *b, unsigned i, const char *what)   /* «FX · ECO», «ECO · PUESTO», «ECO · QUITADO» (FILL ya tiene su marca) */
 {
     char s[28];
-    if (i >= 16u || i == FBX_PERF_FILL) return;
-    if (what) { scpy(s, PERF[i].name, sizeof s); scat(s, " · ", sizeof s); scat(s, what, sizeof s); }
-    else { scpy(s, "FX · ", sizeof s); scat(s, PERF[i].name, sizeof s); }
+    if (i >= 16u || fbx_fx_of(b, i) == FBX_PERF_FILL) return;
+    const char *nm = PERF[fbx_fx_of(b, i)].name;
+    if (what) { scpy(s, nm, sizeof s); scat(s, " · ", sizeof s); scat(s, what, sizeof s); }
+    else { scpy(s, "FX · ", sizeof s); scat(s, nm, sizeof s); }
     tira(b, s);
 }
-static void perf_press(fg_box_t *b, unsigned i)
+static void perf_release(fg_box_t *b, unsigned i);
+static void perf_on(fg_box_t *b, unsigned i, unsigned toggle)
 {
     uint16_t m = (uint16_t)(1u << i);
-    b->used_btn |= 1u << FB_FX; b->used_w |= m;
     b->perf_held |= m; b->perf_last = (uint8_t)i;
+    pk_sv[i][0] = b->pk[i][0]; pk_sv[i][1] = b->pk[i][1];   /* (lo que se gire mientras se sostiene regresa al soltarla) */
     if (b->latch & m) { b->latch &= (uint16_t)~m; b->perf &= (uint16_t)~m; perf_tira(b, i, "QUITADO"); }
+    else if (toggle) { b->latch |= m; b->perf |= m; perf_tira(b, i, "PUESTO"); }
     else { b->perf |= m; perf_tira(b, i, 0); }
     send_perf(b);
 }
+static void perf_press(fg_box_t *b, unsigned i)
+{
+    b->used_btn |= 1u << FB_FX; b->used_w |= (uint16_t)(1u << i);
+    perf_on(b, i, 0);
+}
+/* TECLAS en EN LA PÁGINA FX (o un pad de fuera): sin sostener FX. TOQUE: MOMENTÁNEO suena mientras se sostiene;
+ * PRENDE Y APAGA, un toque lo pone y otro lo quita */
+static void fx_key(fg_box_t *b, unsigned i, int down)
+{
+    if (i >= 16u) return;
+    if (down) perf_on(b, i, b->fxtoque);
+    else perf_release(b, i);
+}
+/* TECLAS en EN LA PÁGINA FX: con la página FX abierta (un toque de FX) las blancas son efectos sin sostenerlo; HOME,
+ * SELECT, SEQ u otra página las regresan a lo suyo. FX + SEQ las deja fijas en cualquier página, hasta SEQ */
+static int fx_keys(const fg_box_t *b) { return b->fxfijo || (b->fxmode && b->fxlive && b->page == PG_FX); }
 static void perf_release(fg_box_t *b, unsigned i)
 {
     uint16_t m = (uint16_t)(1u << i);
     b->perf_held &= (uint16_t)~m;
+    if (!(b->latch & m) && i < 16u) {                    /* K1 y K2 regresan a como estaban al apretarla */
+        unsigned e = fbx_fx_of(b, i), bit = 0;
+        while (bit < FGP_NBITS && !((PERF[e].mix >> bit) & 1u)) bit++;
+        for (unsigned k = 0; k < 2u; k++) if (b->pk[i][k] != pk_sv[i][k]) {
+            b->pk[i][k] = pk_sv[i][k];
+            if (bit < FGP_NBITS) post(b, M_PERFK, bit, k, 0, b->pk[i][k]);
+        }
+    }
     if (!(b->latch & m) && (b->perf & m)) { b->perf &= (uint16_t)~m; send_perf(b); }
 }
 
@@ -2336,12 +2996,11 @@ static void auto_save(fg_box_t *b)
 }
 /* una ranura vacía, abierta: el proyecto de cero (lo de fábrica, sin patrones), que va a esa ranura con SAVE + su número.
  * Los sonidos TUYOS se quedan */
-static void new_project(fg_box_t *b, unsigned slot)
+static void blank_project(fg_box_t *b)
 {
-    char v[24];
     pause_audio(b);
     song_defaults(b);
-    for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < FBX_NM; m++) fg_copy(b->s.p[t][m], defp(t, m), 8);
+    for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < FBX_NM; m++) fg_copy(b->s.p[t][m], defp(b, t, m), 8);
     b->kit_own = 0;
     for (unsigned p = 0; p < FBX_NP; p++) kit_take(&b->s, &b->kit[p]);
     b->s.cur = 0; b->Q.nchain = 0;
@@ -2349,6 +3008,11 @@ static void new_project(fg_box_t *b, unsigned slot)
     push_all(b);
     b->a_cur = 0;
     resume_audio(b);
+}
+static void new_project(fg_box_t *b, unsigned slot)
+{
+    char v[24];
+    blank_project(b);
     clear_acc(b);
     mark(b);
     b->proj_slot = (uint8_t)(slot + 1u); b->pdirty = 1;   /* (no está escrito: SAVE + su número) */
@@ -2426,6 +3090,11 @@ static void white_press(fg_box_t *b, unsigned i)
     char v[24];
     if (held(b, FB_FX)) { perf_press(b, i); return; }
     if (b->page == PG_SLOTS) { slots_press(b, i); return; }
+    if (b->page == PG_FX && b->pn == 4u && !held(b, FB_HOME)) {   /* LUGARES: la blanca que se va a elegir */
+        char s[28]; scpy(s, "BLANCA ", sizeof s); cati(s, (int)i + 1, sizeof s);
+        b->lug = (uint8_t)i; clear_acc(b); show_ov(b, s, PERF[fbx_fx_of(b, i)].name, -1);
+        return;
+    }
     if (held(b, FB_HOME)) {                              /* HOME + blancas: ese patrón; varias en orden, la cadena */
         b->used_btn |= 1u << FB_HOME;
         if (i >= FBX_NP) { show_ov(b, "PATRÓN", "NO HAY", 0); return; }
@@ -2440,6 +3109,7 @@ static void white_press(fg_box_t *b, unsigned i)
     case PG_CHAIN: b->crow_cur = (uint8_t)i; clear_acc(b); return;   /* en la CADENA: la fila */
     case PG_ENV: if (i < 8) { b->mix_armed |= (uint8_t)(1u << i); b->mix_t[i] = b->now; } return;
     }
+    if (fx_keys(b)) { fx_key(b, i, 1); return; }          /* TECLAS: EN LA PÁGINA FX */
     if (held_b(b, BK_COPY) || held_b(b, BK_PASTE)) {     /* COPIAR / PEGAR + blanca: un paso */
         fg_track_t *tr = TRK(b);
         unsigned s = b->sp * 16u + i;
@@ -2451,6 +3121,7 @@ static void white_press(fg_box_t *b, unsigned i)
         return;
     }
     if (!b->seqmode) { b->note_w |= (uint16_t)(1u << i); play_note(b, i); return; }
+    b->at_home = 0;                                       /* tocar un paso trae la secuencia (la pantalla sigue a las luces) */
     if (b->nhw < 16) b->hw[b->nhw++] = (uint8_t)i;
     clear_acc(b);
 }
@@ -2459,6 +3130,9 @@ static void white_release(fg_box_t *b, unsigned i)
     uint16_t m = (uint16_t)(1u << i);
     b->wdown &= (uint16_t)~m;
     if (b->arm && b->arm_i == i && !b->arm_up) { b->arm_up = 1; b->arm_ms = b->now; b->ov.until = b->now + 4000u; }
+    int k = -1;                                          /* (sale de las pasos sostenidos pase lo que pase: si no, el cajón del paso se queda) */
+    for (unsigned j = 0; j < b->nhw; j++) if (b->hw[j] == i) { k = (int)j; break; }
+    if (k >= 0) { for (unsigned j = (unsigned)k; j + 1 < b->nhw; j++) b->hw[j] = b->hw[j + 1]; b->nhw--; }
     if (b->perf_held & m) { perf_release(b, i); b->used_w &= (uint16_t)~m; return; }
     if (held(b, FB_FX)) { b->used_w &= (uint16_t)~m; return; }
     if (i < 8 && ((b->mix_armed >> i) & 1u)) {
@@ -2467,16 +3141,13 @@ static void white_release(fg_box_t *b, unsigned i)
         b->used_w &= (uint16_t)~m;
         return;
     }
-    int k = -1;
-    for (unsigned j = 0; j < b->nhw; j++) if (b->hw[j] == i) { k = (int)j; break; }
-    if (k >= 0) { for (unsigned j = (unsigned)k; j + 1 < b->nhw; j++) b->hw[j] = b->hw[j + 1]; b->nhw--; }
     if (b->note_w & m) {
         b->note_w &= (uint16_t)~m;
         unsigned t = b->kt[i];
         unsigned to_arp = (b->arp_w & m) != 0;           /* el fin va a donde fue la nota, aunque el ARP cambió con la tecla abajo */
         b->arp_w &= (uint16_t)~m;
-        if (is_synth(t) && !to_arp && b->s.arp[t][3] && !((b->s.arp_on >> t) & 1u)) b->hold_k[t - 4] |= m;   /* SOSTENER: sigue sonando */
-        else if (is_synth(t)) post(b, to_arp ? M_ARPKEY : M_NOTEOFF, t, 128u + i, 0, 0);
+        if (is_rel(b, t) && !to_arp && b->s.arp[t][3] && !((b->s.arp_on >> t) & 1u)) b->hold_k[t] |= m;   /* SOSTENER: sigue sonando */
+        else if (to_arp || is_rel(b, t)) post(b, to_arp ? M_ARPKEY : M_NOTEOFF, t, 128u + i, 0, 0);
         b->used_w &= (uint16_t)~m;
         return;
     }
@@ -2491,6 +3162,17 @@ static void black_press(fg_box_t *b, unsigned i)
 {
     b->bdown |= (uint16_t)(1u << i);
     if (i >= 8) return;
+    if (held(b, FB_FX)) {                                /* FX + negras 1–8: las pistas que reciben los efectos */
+        b->used_btn |= 1u << FB_FX;
+        b->fxtr ^= (uint8_t)(1u << i);
+        if (!b->fxtr) b->fxtr = 0xFF;                    /* (ninguna: vuelven todas) */
+        char s[32]; scpy(s, "FX · PISTAS", sizeof s);
+        if (b->fxtr == 0xFF) scat(s, " TODAS", sizeof s);
+        else for (unsigned t = 0; t < 8u; t++) if ((b->fxtr >> t) & 1u) { scat(s, " ", sizeof s); cati(s, (int)t + 1, sizeof s); }
+        tira(b, s);
+        send_perf(b);
+        return;
+    }
     if (held_b(b, BK_MUTE)) { toggle_mute(b, i); return; }
     if (held_b(b, BK_COPY)) { b->copy_kind = 3; b->copy_idx = (int8_t)i; b->copy_pat = b->s.cur; show_ov(b, "COPIADO", TN[i], 0); return; }
     if (held_b(b, BK_PASTE)) {
@@ -2526,6 +3208,10 @@ void fg_box_tick(fg_box_t *b, uint32_t now)
     if (bl && (now - b->batt_ms > (bl == 2 ? 20000u : 60000u) || bl != b->batt_shown)) { b->batt_ms = now; b->batt_shown = (uint8_t)bl; }   /* el aviso: 4 s cada minuto (vacía: en cuanto se vacía y cada 20 s) */
     if (!bl) b->batt_shown = 0;
     long_press(b);
+    {                                                    /* el metrónomo: SIEMPRE, o AL GRABAR con REC */
+        unsigned on = b->metro == 2u || (b->metro == 1u && b->rec), w = on | (unsigned)b->mvol << 1;
+        if (w != b->metro_sent) { b->metro_sent = (uint16_t)w; post(b, M_METRO, 0, on, 0, b->mvol); }
+    }
     /* ENV: mantener la blanca de la pista = solo */
     for (unsigned i = 0; i < 8; i++)
         if (((b->mix_armed >> i) & 1u) && !((b->used_w >> i) & 1u) && now - b->mix_t[i] >= 420u) {
@@ -2543,10 +3229,11 @@ void fg_box_tick(fg_box_t *b, uint32_t now)
     }
     b->queued = b->a_queued;
     b->chainpos = b->a_chainpos;
+    if (b->pn >= pages_n(b, b->page)) { b->pn = 0; mark(b); }   /* (otro patrón, deshacer, abrir o la app cambiaron el motor: EDIT pág. 4 es solo de DUB) */
     if (b->a_mute != b->mute && b->has_pend && b->a_mute == b->pend) { b->mute = b->pend; b->has_pend = 0; }
     while (b->hq_r != b->hq_w) {
         const fbx_hit_t *h = &b->hq[b->hq_r];
-        fg_vis_hit(&b->vis, h->t, h->m, h->vel, h->p, now);
+        fg_vis_hit(&b->vis, h->t & 15u, h->t >> 4, h->m, h->vel, h->p, now);
         if (b->mirror && (uint8_t)(b->mh_w - b->mh_r) < 16u) b->mh[b->mh_w++ & 15u] = *h;
         b->hq_r = (uint16_t)((b->hq_r + 1u) % (sizeof b->hq / sizeof b->hq[0]));
     }
@@ -2557,7 +3244,7 @@ void fg_box_tick(fg_box_t *b, uint32_t now)
             for (unsigned t = 0; t < 8; t++) { const fg_track_t *tr = &b->Q.pat[b->s.cur].tr[t]; for (unsigned k = 0; k < tr->len; k++) if (tr->st[k].v) { has[n++] = (uint8_t)t; break; } }
             unsigned t = n ? has[(now / 2000u) % n] : (now / 2000u) % 8u;
             b->rest_ms = now;
-            fg_vis_hit(&b->vis, t, b->s.model[t], 46, P(b, t), now);
+            vis_hit(b, t, 46, now);
             fg_vis_level(&b->vis, t, 9000);
         }
     }
@@ -2572,7 +3259,7 @@ void fg_box_tick(fg_box_t *b, uint32_t now)
         uint32_t it = now - b->intro_t0;
         while (b->intro_k < 8u && it >= HIT[b->intro_k].at) {
             unsigned t = HIT[b->intro_k++].t;
-            fg_vis_hit(&b->vis, t, b->s.model[t], 110, P(b, t), now);
+            vis_hit(b, t, 110, now);
         }
         for (unsigned t = 0; t < 8; t++) fg_vis_level(&b->vis, t, 22000);
     }
@@ -2582,26 +3269,37 @@ void fg_box_midi_in(fg_box_t *b, unsigned src, uint8_t st, uint8_t d1, uint8_t d
 {
     unsigned ch = st & 0x0Fu, ty = st & 0xF0u, t;
     char lab[44], val[28];
-    if (!(b->s.mnotes & 1u)) return;
     if (src && b->msrc && src != b->msrc) return;        /* ENTRADA: solo USB o solo TRS */
+    if ((ty == 0x90u || ty == 0x80u) && (b->pad_learn || (b->pad_ch && ch == b->pad_ch - 1u))) {   /* PADS MIDI: los 16 efectos */
+        unsigned on = ty == 0x90u && d2;
+        if (b->pad_learn && on) {                        /* APRENDER: el primer pad que llega pone el canal y la nota */
+            b->pad_learn = 0; b->pad_ch = (uint8_t)(ch + 1u); b->pad_note = d1 & 127u; dev_dirty = 1;
+            scpy(val, "CANAL ", sizeof val); cati(val, (int)ch + 1, sizeof val); scat(val, " · NOTA ", sizeof val); cati(val, d1, sizeof val);
+            show_ov(b, "PADS MIDI", val, -1);
+            return;
+        }
+        if (!b->pad_learn && d1 >= b->pad_note && d1 < b->pad_note + 16u) { b->idle_ms = b->now; fx_key(b, d1 - b->pad_note, (int)on); return; }
+    }
+    if (!(b->s.mnotes & 1u)) return;
     if (b->mch >= FBX_CH_SEL) { if (ch != 15u) return; t = b->sel; }   /* PISTA ELEGIDA: el canal 16 toca la que se ve */
     else { t = ch - b->mch; if (ch < b->mch || t > 7u) return; }
     if (ty == 0x90u && d2) b->idle_ms = b->now;         /* (tocar por MIDI tampoco es reposo) */
-    if (t >= 4 && (ty == 0x90u || ty == 0x80u)) {        /* el fin de nota va a donde fue la nota (al ARP o al sinte) */
-        uint32_t *ma = &b->marp[t - 4][(d1 >> 5) & 3u], bit = 1u << (d1 & 31u);
+    int syn = is_synth(b, t);
+    if (ty == 0x90u || ty == 0x80u) {                    /* el fin de nota va a donde fue la nota (al ARP o al sinte) */
+        uint32_t *ma = &b->marp[t][(d1 >> 5) & 3u], bit = 1u << (d1 & 31u);
         unsigned on = ty == 0x90u && d2;
         if (on) { if ((b->s.arp_on >> t) & 1u) *ma |= bit; else *ma &= ~bit; }
         if ((on && ((b->s.arp_on >> t) & 1u)) || (!on && (*ma & bit))) {   /* al arpegiador */
             if (!on) *ma &= ~bit;
-            post(b, M_ARPKEY, t, d1 & 127u, (unsigned)clampi(64 + (int)d1 - 60, 0, 127), on);
+            post(b, M_ARPKEY, t, d1 & 127u, syn ? (unsigned)clampi(64 + (int)d1 - 60, 0, 127) : FG_NONE, on);
             return;
         }
     }
     if (ty == 0x90u && d2) {                             /* sinte: suena mientras se sostiene; do 60 = su NOTA */
-        post(b, M_TRIG, t, d2, t >= 4 ? (unsigned)clampi(64 + (int)d1 - 60, 0, 127) : FG_NONE, t >= 4 ? (int32_t)(0x100u | (d1 & 127u)) : 0);
+        post(b, M_TRIG, t, d2, syn ? (unsigned)clampi(64 + (int)d1 - 60, 0, 127) : FG_NONE, syn ? (int32_t)(0x100u | (d1 & 127u)) : 0);
         return;
     }
-    if (ty == 0x80u || ty == 0x90u) { if (t >= 4) post(b, M_NOTEOFF, t, d1 & 127u, 0, 0); return; }
+    if (ty == 0x80u || ty == 0x90u) { if (syn) post(b, M_NOTEOFF, t, d1 & 127u, 0, 0); return; }
     if (ty == 0xC0u) {                                   /* program change: el patrón, al terminar el que suena */
         if (d1 >= FBX_NP) return;
         if (b->s.chain_on) { b->s.chain_on = 0; send_chain(b, 0); }
@@ -2632,7 +3330,7 @@ void fg_box_midi_in(fg_box_t *b, unsigned src, uint8_t st, uint8_t d1, uint8_t d
     mark(b);
 }
 
-/* ---- espejo: F0 7D 46 47 tipo … F7 (7 bits). 1 golpe: pista modelo fuerza p0..p7. 2 estado: vista, tempo (2),
+/* ---- espejo: F0 7D 46 47 tipo … F7 (7 bits). 1 golpe: pista modelo fuerza p0..p7 dibujo. 2 estado: vista, tempo (2),
  * pista, patrón, en cola, patrones con pasos (3), mutes (2), solos (2), al compás (2), hay (1), efectos (3),
  * niveles (8), mezcla (32) ---- */
 unsigned fg_box_mirror(fg_box_t *b, uint8_t *o, int state)
@@ -2643,6 +3341,7 @@ unsigned fg_box_mirror(fg_box_t *b, uint8_t *o, int state)
         const fbx_hit_t *h = &b->mh[b->mh_r++ & 15u];
         o[n++] = 1; o[n++] = h->t & 7u; o[n++] = h->m & 127u; o[n++] = h->vel & 127u;
         for (unsigned i = 0; i < 8; i++) o[n++] = h->p[i] & 127u;
+        o[n++] = (h->t >> 4) & 7u;                       /* (0.11) el dibujo: 0..3 el de esa percusión, 4 sinte (el motor puede ser de otra pista) */
     } else if (state) {
         const fg_vis_ui_t *u = &b->vui;
         o[n++] = 2; o[n++] = u->view & 127u; o[n++] = (uint8_t)(u->bpm >> 7); o[n++] = u->bpm & 127u;
@@ -2671,7 +3370,7 @@ void fg_box_leds(fg_box_t *b, uint32_t *btn, uint32_t *keys)
     int blink = (b->now >> 7) & 1u;
     for (unsigned i = 0; i < 16; i++) {
         unsigned s = b->sp * 16u + i, on = 0;
-        if (held(b, FB_FX)) on = (b->perf >> i) & 1u;
+        if (held(b, FB_FX) || (fx_keys(b) && !held(b, FB_HOME))) on = (b->perf >> i) & 1u;
         else if (held(b, FB_HOME) && b->page != PG_SLOTS) {
             on = i == b->s.cur || i == b->queued;
             for (unsigned k = 0; k < b->nhome; k++) if (b->home_list[k] == i) on = 1;
@@ -2691,7 +3390,7 @@ void fg_box_leds(fg_box_t *b, uint32_t *btn, uint32_t *keys)
         case PG_ENV: if (i < 8) on = !(((want >> i) & 1u) || (b->solo && !((b->solo >> i) & 1u))); break;
         default:
             if (!b->seqmode) {
-                if (is_synth(t)) on = i % SCALE_N[b->s.scale & 7u] == 0;
+                if (is_synth(b, t)) on = i % SCALE_N[b->s.scale & 7u] == 0;
                 else on = i == P(b, t)[0] / 8u;          /* percusión: la altura de su TONO */
                 if ((b->wdown >> i) & 1u) on = 1;
             } else if (paso_pg(b) && !b->nhw) {          /* SCL pág. 3: los pasos que tienen algo de lo suyo */
@@ -2747,7 +3446,7 @@ static void remap_synths_v4(fg_box_t *b, unsigned ver)
         uint8_t p[FBX_NM][8], e[FBX_NM][8];
         uint16_t he = 0;
         unsigned om = s->model[t] < 11u ? s->model[t] : 0u;
-        for (unsigned m = 0; m < FBX_NM; m++) fg_copy(p[m], defp(t, m), 8);
+        for (unsigned m = 0; m < FBX_NM; m++) fg_copy(p[m], defp(b, t, m), 8);
         fg_zero(e, sizeof e);
         for (unsigned o = 0; o < 11u; o++) if (syn_v4_kept(o) && (o < 7u || ver == 4u)) {   /* (antes de v4, 7..10 no traían perillas: de fábrica) */
             unsigned m = SYN_V4[o];
@@ -2812,8 +3511,8 @@ static void migrate_v6(fg_box_t *b)
             }
     }
     for (unsigned t = 2; t < 8u; t++) {
-        unsigned m = is_synth(t) ? FGY_SAMPLE : DSAMPLE;
-        fg_copy(s->p[t][m], defp(t, m), 8);
+        unsigned m = t >= 4 ? FGY_SAMPLE : DSAMPLE;
+        fg_copy(s->p[t][m], defp(b, t, m), 8);
         s->has_edited[t] &= (uint16_t)~(1u << m);
     }
     for (unsigned k = 0; k < b->nupre; k++)
@@ -2948,6 +3647,9 @@ static int dec_track(fg_track_t *tr, const uint8_t *buf, uint32_t len, uint32_t 
 /* v8: el sonido de cada patrón contra el anterior (el primero, contra el de la canción): 0 igual, 1 un mapa de los
  * bytes que cambian y esos bytes, 2 entero. 16 patrones con el mismo sonido son 16 bytes */
 #define KIT_SZ ((unsigned)sizeof(fbx_kit_t))
+/* el sonido de referencia al guardar y al abrir (los dos nunca a la vez: uno solo para los dos). En .bss, no en el
+ * pool: con TOCAR (0.11 e) el pool quedaba abajo de 8 KB libres y la RAM chica tiene de sobra */
+static fbx_kit_t kit_ref;
 static uint32_t kit_enc(const fbx_kit_t *ref, const fbx_kit_t *k, uint8_t *o, uint32_t cap)
 {
     const uint8_t *a = (const uint8_t *)ref, *c = (const uint8_t *)k;
@@ -2961,37 +3663,64 @@ static uint32_t kit_enc(const fbx_kit_t *ref, const fbx_kit_t *k, uint8_t *o, ui
     for (unsigned i = 0; i < KIT_SZ; i++) if (a[i] != c[i]) { o[1 + i / 8u] |= (uint8_t)(1u << (i % 8u)); o[n++] = c[i]; }
     return n;
 }
-static int kit_dec(fbx_kit_t *k, const fbx_kit_t *ref, const uint8_t *buf, uint32_t len, uint32_t *np)
+static int kit_dec(fbx_kit_t *k, const fbx_kit_t *ref, const uint8_t *buf, uint32_t len, uint32_t *np, unsigned sz)
 {
     uint32_t n = *np;
-    unsigned nb = (KIT_SZ + 7u) / 8u;
+    unsigned nb = (sz + 7u) / 8u;
     if (n >= len) return -1;
     unsigned mode = buf[n++];
     *k = *ref;
     uint8_t *c = (uint8_t *)k;
-    if (mode == 2u) { if (n + KIT_SZ > len) return -1; fg_copy(c, buf + n, KIT_SZ); n += KIT_SZ; }
+    if (mode == 2u) { if (n + sz > len) return -1; fg_copy(c, buf + n, sz); n += sz; }
     else if (mode == 1u) {
         if (n + nb > len) return -1;
         const uint8_t *m = buf + n; n += nb;
-        for (unsigned i = 0; i < KIT_SZ; i++) if ((m[i / 8u] >> (i % 8u)) & 1u) { if (n >= len) return -1; c[i] = buf[n++]; }
+        for (unsigned i = 0; i < sz; i++) if ((m[i / 8u] >> (i % 8u)) & 1u) { if (n >= len) return -1; c[i] = buf[n++]; }
     } else if (mode) return -1;
     *np = n;
     return 0;
 }
-static void kit_sanitize(fbx_kit_t *k)
+/* lo que se lee de la flash se acota: el CRC protege de la corrupción, no de un proyecto de otra versión */
+static void lim(uint8_t *a, unsigned n, unsigned hi) { while (n--) { if (*a > hi) *a = (uint8_t)hi; a++; } }
+static void toca_lim(uint8_t *t) { lim(&t[0], 1, FGY_T_N - 1); lim(&t[1], 1, 127); lim(&t[2], 1, FGY_PULSOS - 1); lim(&t[3], 1, FGY_I_N - 1); }
+/* hasta la v11 TIPO de DUB tenía 8 acordes (cada uno 16 de la perilla); ahora 9: el mismo acorde, en su lugar nuevo.
+ * La canción, lo EDITADO, el sonido de cada patrón, los locks y la automatización de TIPO, y los sonidos del proyecto */
+static void dub_tipo_v11(fg_box_t *b, unsigned ver)
+{
+    fbx_song_t *s = &b->s;
+    for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < FBX_NM; m++) if (s->eng[t][m] == E_DUB) {
+        s->p[t][m][1] = (uint8_t)fg_synth_dub_tipo_v11(s->p[t][m][1]);
+        if ((s->has_edited[t] >> m) & 1u) s->edited[t][m][1] = (uint8_t)fg_synth_dub_tipo_v11(s->edited[t][m][1]);
+    }
+    for (unsigned p = 0; p < FBX_NP; p++) for (unsigned t = 0; t < 8; t++) {
+        unsigned m = ver >= 8u ? b->kit[p].model[t] : s->model[t];
+        if (s->eng[t][m % FBX_NM] != E_DUB) continue;
+        if (ver >= 8u) b->kit[p].kp[t][1] = (uint8_t)fg_synth_dub_tipo_v11(b->kit[p].kp[t][1]);
+        for (unsigned i = 0; i < FG_SEQ_NS; i++) {
+            fg_step_t *st = &b->Q.pat[p].tr[t].st[i];
+            if (st->lk[1] != FG_NONE) st->lk[1] = (uint8_t)fg_synth_dub_tipo_v11(st->lk[1]);
+            if (st->au[0] == 1u && st->au[1] != FG_NONE) st->au[1] = (uint8_t)fg_synth_dub_tipo_v11(st->au[1]);
+            if (st->au[2] == 1u && st->au[3] != FG_NONE) st->au[3] = (uint8_t)fg_synth_dub_tipo_v11(st->au[3]);
+        }
+    }
+    for (unsigned k = 0; k < b->nupre; k++) if (b->upre[k].m == E_DUB) b->upre[k].p[1] = (uint8_t)fg_synth_dub_tipo_v11(b->upre[k].p[1]);
+}
+static void kit_sanitize(const fg_box_t *b, fbx_kit_t *k)
 {
     static const uint8_t LFO_MA[4] = {6, 127, 127, 4}, ARP_MA[4] = {4, 5, 2, 1}, ARP2_MA[4] = {127, 3, 100, 3};
     uint8_t *c = (uint8_t *)k;
     for (unsigned i = 0; i < offsetof(fbx_kit_t, arp_on); i++) if (c[i] > 127u) c[i] = 127;   /* (arp_on es una máscara) */
+    lim(&k->env[0][0], sizeof k->env, 127);
+    for (unsigned t = 0; t < 8; t++) toca_lim(k->toca[t]);
     for (unsigned t = 0; t < 8; t++) {
-        k->model[t] = (uint8_t)model_ok(t, k->model[t]);
+        k->model[t] = (uint8_t)model_ok(b, t, k->model[t]);
         for (unsigned i = 0; i < 4; i++) {
             if (k->lfo[t][i] > LFO_MA[i]) k->lfo[t][i] = LFO_MA[i];
             if (k->lfo2[t][i] > LFO_MA[i]) k->lfo2[t][i] = LFO_MA[i];
             if (t < 4) { if (k->arp[t][i] > ARP_MA[i]) k->arp[t][i] = ARP_MA[i]; if (k->arp2[t][i] > ARP2_MA[i]) k->arp2[t][i] = ARP2_MA[i]; }
+            if (t < 4) { if (k->arpd[t][i] > ARP_MA[i]) k->arpd[t][i] = ARP_MA[i]; if (k->arpd2[t][i] > ARP2_MA[i]) k->arpd2[t][i] = ARP2_MA[i]; }
         }
     }
-    k->arp_on &= 0xF0u;
 }
 
 uint32_t fg_box_pack(fg_box_t *b, uint8_t *buf, uint32_t cap)
@@ -3002,7 +3731,16 @@ uint32_t fg_box_pack(fg_box_t *b, uint8_t *buf, uint32_t cap)
     PUT(hdr, sizeof hdr);
     /* la canción sin hand[] (casi siempre ceros: 4 KB); después, solo las pistas con pasos a mano */
     PUT(&b->s, offsetof(fbx_song_t, hand));
-    PUT(&b->s.edited, sizeof b->s - offsetof(fbx_song_t, edited));
+    PUT(&b->s.edited, offsetof(fbx_song_t, eng) - offsetof(fbx_song_t, edited));
+    {                                                     /* (v10) los motores: solo los lugares distintos de DEFMAP */
+        uint8_t d[1 + 2u * 8u * FBX_NM]; unsigned k = 0;
+        for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < FBX_NM; m++)
+            if (b->s.eng[t][m] != DEFMAP[t][m]) { d[1 + 2u * k] = (uint8_t)(t << 4 | m); d[2 + 2u * k] = b->s.eng[t][m]; k++; }
+        d[0] = (uint8_t)k; PUT(d, 1u + 2u * k); PUT(&b->s.duck_src, 1);
+    }
+    PUT(b->s.env, sizeof b->s.env); PUT(b->s.gate, sizeof b->s.gate);   /* (v11) */
+    PUT(b->s.toca, sizeof b->s.toca);                     /* (v12) */
+    PUT(b->s.fxsel, sizeof b->s.fxsel);                   /* (v13) */
     for (unsigned p = 0; p < FBX_NP; p++) for (unsigned t = 0; t < 8; t++) if ((b->s.has_hand[p] >> t) & 1u) PUT(b->s.hand[p][t], 32);
     PUT(&b->nupre, 1);
     PUT(b->upre, b->nupre * sizeof b->upre[0]);
@@ -3014,24 +3752,23 @@ uint32_t fg_box_pack(fg_box_t *b, uint8_t *buf, uint32_t cap)
         }
     kit_take(&b->s, &b->kit[b->s.cur]);
     { uint8_t own[2] = {(uint8_t)b->kit_own, (uint8_t)(b->kit_own >> 8)}; PUT(own, 2); }
-    static fbx_kit_t ref FG_POOL;                         /* (se llena antes de usarse) */
-    kit_take(&b->s, &ref);
+    fbx_kit_t *ref = &kit_ref;
+    kit_take(&b->s, ref);
     for (unsigned p = 0; p < FBX_NP; p++) {
-        uint32_t k = kit_enc(&ref, &b->kit[p], buf + n, cap - n);
+        uint32_t k = kit_enc(ref, &b->kit[p], buf + n, cap - n);   /* (v10: con el ARP de las pistas 1–4) */
         if (!k) return 0;
-        n += k; ref = b->kit[p];
+        n += k; *ref = b->kit[p];
     }
     if (n + 3u <= cap) { buf[n++] = 0xA5u; buf[n++] = b->proj_slot; buf[n++] = b->pdirty; }   /* (0.10: la ranura donde estás; si no cabe, no va) */
 #undef PUT
     return n;
 }
-/* lo que se lee de la flash se acota: el CRC protege de la corrupción, no de un proyecto de otra versión */
-static void lim(uint8_t *a, unsigned n, unsigned hi) { while (n--) { if (*a > hi) *a = (uint8_t)hi; a++; } }
-static void song_sanitize(fbx_song_t *s)
+static void song_sanitize(const fg_box_t *b, fbx_song_t *s)
 {
     static const uint8_t LFO_MA[4] = {6, 127, 127, 4}, ARP_MA[4] = {4, 5, 2, 1}, ARP2_MA[4] = {127, 3, 100, 3};
+    for (unsigned i = 0; i < 16; i++) if (s->fxsel[i] >= FBX_FXC) s->fxsel[i] = (uint8_t)i;
     for (unsigned t = 0; t < 8; t++) {
-        s->model[t] = (uint8_t)model_ok(t, s->model[t]);
+        s->model[t] = (uint8_t)model_ok(b, t, s->model[t]);
         for (unsigned i = 0; i < 4; i++) {
             if (s->lfo[t][i] > LFO_MA[i]) s->lfo[t][i] = LFO_MA[i];
             if (s->lfo2[t][i] > LFO_MA[i]) s->lfo2[t][i] = LFO_MA[i];
@@ -3041,8 +3778,9 @@ static void song_sanitize(fbx_song_t *s)
     }
     lim(&s->p[0][0][0], sizeof s->p, 127); lim(&s->edited[0][0][0], sizeof s->edited, 127);
     lim(&s->mix[0][0], sizeof s->mix, 127); lim(&s->mix2[0][0], sizeof s->mix2, 127); lim(&s->scl2[0][0], sizeof s->scl2, 127);
-    lim(s->fx, sizeof s->fx, 127); lim(s->azar, sizeof s->azar, 127);
-    s->arp_on &= 0xF0u;                                   /* (solo los sintes) */
+    lim(s->fx, sizeof s->fx, 127); lim(s->azar, sizeof s->azar, 127); lim(&s->env[0][0], sizeof s->env, 127);
+    for (unsigned t = 0; t < 8; t++) toca_lim(s->toca[t]);
+    lim(&s->gate[0], 1, FG_GATE_PATS); lim(&s->gate[1], 1, 5); lim(&s->gate[2], 1, 127); lim(&s->gate[3], 1, 3);
     if (s->bpm < 40u || s->bpm > 250u) s->bpm = 120;
     lim(&s->swing, 1, 75); lim(&s->scale, 1, 7);
     if (s->transp < -12 || s->transp > 12) s->transp = 0;
@@ -3067,28 +3805,54 @@ static void song_from_v8(fbx_song_t *s, const uint8_t *a, const uint8_t *z, unsi
     uint32_t end = (ver >= 8u ? sizeof(fbx_song_v8_t) : FBX_SONG_V7) - offsetof(fbx_song_v8_t, edited);
     fg_copy(&s->has_edited, z + e, end - e);
 }
+static int unpack_raw(fg_box_t *b, const uint8_t *buf, uint32_t len);
 int fg_box_unpack(fg_box_t *b, const uint8_t *buf, uint32_t len)
 {
+    int r = unpack_raw(b, buf, len);
+    if (r == -1) { blank_project(b); undo_reset(b); clear_acc(b); b->proj_slot = 0; b->pdirty = 0; }   /* (cortado a medias: lo leído puede ser basura, mejor de cero) */
+    return r;
+}
+static int unpack_raw(fg_box_t *b, const uint8_t *buf, uint32_t len)
+{
     uint32_t n = 0, hdr[2];
-    if (len < sizeof hdr) return -1;
+    if (len < sizeof hdr) return -3;
     fg_copy(hdr, buf, sizeof hdr); n = sizeof hdr;
     unsigned ver = hdr[1] & 0xFFu, np = (hdr[1] >> 8) & 0xFFu, ss = hdr[1] >> 16;
     if (hdr[0] != PACK_MAGIC || !np || np > 64u) return -2;
-    if (ver == PACK_VER ? (ss != sizeof(fbx_song_t) || np != FBX_NP) : ver == 8u ? (ss != sizeof(fbx_song_v8_t) || np != FBX_NP) :
+    if (ver == PACK_VER ? (ss != sizeof(fbx_song_t) || np != FBX_NP) : ver == 12u ? (ss != FBX_SONG_V12 || np != FBX_NP) : ver == 11u ? (ss != FBX_SONG_V11 || np != FBX_NP) : ver == 10u ? (ss != FBX_SONG_V10 || np != FBX_NP) : ver == 9u ? (ss != FBX_SONG_V9 || np != FBX_NP) : ver == 8u ? (ss != sizeof(fbx_song_v8_t) || np != FBX_NP) :
         ver == 7u || ver == 6u || ver == 5u || ver == 4u ? (ss != FBX_SONG_V7 || np != FBX_NP) :
         ver == 3u ? (ss != sizeof(fbx_song_v3_t) || np != 16u) : (ver < 1u || ver > 2u || ss != old_song_size(ver, np))) return -2;
-    if (ver < 6u && n + ss + 1u > len) return -1;          /* (la v6 y la v7 se revisan por partes) */
+    if (ver < 6u && n + ss + 1u > len) return -3;          /* (la v6 y la v7 se revisan por partes) */
     pause_audio(b);
     song_defaults(b);                                     /* (también vacía los patrones) */
-    for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < FBX_NM; m++) fg_copy(b->s.p[t][m], defp(t, m), 8);
+    for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < FBX_NM; m++) fg_copy(b->s.p[t][m], defp(b, t, m), 8);
     if (ver >= 6u) {                                      /* sin hand[]: va después (ss sigue siendo la canción entera) */
-        uint32_t a = ver >= 9u ? offsetof(fbx_song_t, hand) : offsetof(fbx_song_v8_t, hand);
-        uint32_t z = ver >= 9u ? sizeof b->s - offsetof(fbx_song_t, edited) : (ver >= 8u ? sizeof(fbx_song_v8_t) : FBX_SONG_V7) - offsetof(fbx_song_v8_t, edited);
+        uint32_t a = ver >= 9u ? offsetof(fbx_song_t, hand) : offsetof(fbx_song_v8_t, hand), ze = offsetof(fbx_song_t, eng) - offsetof(fbx_song_t, edited);
+        uint32_t z = ver >= 10u ? ze : ver == 9u ? FBX_SONG_V9 - offsetof(fbx_song_t, edited) : (ver >= 8u ? sizeof(fbx_song_v8_t) : FBX_SONG_V7) - offsetof(fbx_song_v8_t, edited);
         if (n + a + z + 1u > len) { resume_audio(b); return -1; }
-        if (ver >= 9u) { fg_copy(&b->s, buf + n, a); fg_copy(&b->s.edited, buf + n + a, z); }
+        if (ver >= 9u) { fg_copy(&b->s, buf + n, a); fg_copy(&b->s.edited, buf + n + a, ze); }   /* (la v9 trae un byte de relleno al final) */
         else song_from_v8(&b->s, buf + n, buf + n + a, ver);
         fg_zero(b->s.hand, sizeof b->s.hand);
         n += a + z;
+        if (ver >= 10u) {                                 /* los motores distintos de DEFMAP (song_defaults ya puso DEFMAP) */
+            unsigned k = buf[n++];
+            if (n + 2u * k + 2u > len) { resume_audio(b); return -1; }
+            for (unsigned i = 0; i < k; i++, n += 2) { unsigned tm = buf[n], id = buf[n + 1]; b->s.eng[tm >> 4 & 7u][tm & 15u] = (uint8_t)(id < E_N ? id : E_NONE); }
+            b->s.duck_src = buf[n] < 8u ? buf[n] : 255u; n++;
+        }
+        if (ver >= 11u) {                                 /* la envolvente y el gate (la v10 se queda con los de fábrica) */
+            if (n + sizeof b->s.env + sizeof b->s.gate + 1u > len) { resume_audio(b); return -1; }
+            fg_copy(b->s.env, buf + n, sizeof b->s.env); n += sizeof b->s.env;
+            fg_copy(b->s.gate, buf + n, sizeof b->s.gate); n += sizeof b->s.gate;
+        }
+        if (ver >= 12u) {                                 /* TOCAR de DUB (la v11 se queda con el de fábrica: BLOQUE) */
+            if (n + sizeof b->s.toca + 1u > len) { resume_audio(b); return -1; }
+            fg_copy(b->s.toca, buf + n, sizeof b->s.toca); n += sizeof b->s.toca;
+        }
+        if (ver >= 13u) {                                 /* los FX de cada blanca (la v12 se queda con los de siempre) */
+            if (n + sizeof b->s.fxsel + 1u > len) { resume_audio(b); return -1; }
+            fg_copy(b->s.fxsel, buf + n, sizeof b->s.fxsel); n += sizeof b->s.fxsel;
+        }
         for (unsigned p = 0; p < FBX_NP; p++) for (unsigned t = 0; t < 8; t++) if ((b->s.has_hand[p] >> t) & 1u) {
             if (n + 32u > len) { resume_audio(b); return -1; }
             fg_copy(b->s.hand[p][t], buf + n, 32); n += 32;
@@ -3099,22 +3863,29 @@ int fg_box_unpack(fg_box_t *b, const uint8_t *buf, uint32_t len)
         fg_copy(b->s.hand, buf + n + offsetof(fbx_song_v8_t, hand), sizeof b->s.hand);
     }
     else if (ver == 3u) {                                 /* 0.6: los motores 7..9 cambiaron (sus perillas quedan de fábrica) */
-        static fbx_song_v3_t o;
+        /* (se lee del búfer campo por campo: una copia de la canción v3 eran 5.9 KB fijos de RAM para abrir uno de la 0.6) */
+#define V3(f) (buf + n + offsetof(fbx_song_v3_t, f))
+#define V3C(d, f) fg_copy(d, V3(f), sizeof ((fbx_song_v3_t *)0)->f)
         fbx_song_t *s = &b->s;
-        fg_copy(&o, buf + n, ss);
-        fg_copy(s->model, o.model, 8);
-        for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < 7; m++) { fg_copy(s->p[t][m], o.p[t][m], 8); fg_copy(s->edited[t][m], o.edited[t][m], 8); }
-        for (unsigned t = 0; t < 8; t++) s->has_edited[t] = o.has_edited[t] & 0x7Fu;
-        fg_copy(s->mix, o.mix, 32); fg_copy(s->fx, o.fx, 8); fg_copy(s->lfo, o.lfo, 32); fg_copy(s->azar, o.azar, 8);
-        s->bpm = o.bpm; s->swing = o.swing; s->scale = o.scale; s->muteq = o.muteq; s->cur = o.cur; s->transp = o.transp;
-        fg_copy(s->eu, o.eu, sizeof o.eu); fg_copy(s->has_hand, o.has_hand, 16); fg_copy(s->hand, o.hand, sizeof o.hand);
-        fg_copy(s->crow, o.crow, 16); fg_copy(s->crep, o.crep, 16);
-        s->chain_on = o.chain_on; s->reloj = o.mclk_in; s->rsv_clk = o.mclk_out; s->mnotes = o.mnotes;
-        fg_copy(s->mix2, o.mix2, 32); for (unsigned t = 0; t < 8; t++) s->mix2[t][1] = 0;   /* (RESO pasó a ser ANCHO) */
-        fg_copy(s->scl2, o.scl2, 32); fg_copy(s->lfo2, o.lfo2, 32); fg_copy(s->arp, o.arp, 32); s->arp_on = o.arp_on;
+        V3C(s->model, model);
+        for (unsigned t = 0; t < 8; t++) for (unsigned m = 0; m < 7; m++) {
+            fg_copy(s->p[t][m], V3(p) + (t * 10u + m) * 8u, 8); fg_copy(s->edited[t][m], V3(edited) + (t * 10u + m) * 8u, 8);
+        }
+        uint16_t he[8]; V3C(he, has_edited);
+        for (unsigned t = 0; t < 8; t++) s->has_edited[t] = he[t] & 0x7Fu;
+        V3C(s->mix, mix); V3C(s->fx, fx); V3C(s->lfo, lfo); V3C(s->azar, azar);
+        s->bpm = *V3(bpm); s->swing = *V3(swing); s->scale = *V3(scale); s->muteq = *V3(muteq); s->cur = *V3(cur); s->transp = (int8_t)*V3(transp);
+        V3C(s->eu, eu); V3C(s->has_hand, has_hand); V3C(s->hand, hand);
+        V3C(s->crow, crow); V3C(s->crep, crep);
+        s->chain_on = *V3(chain_on); s->reloj = *V3(mclk_in); s->rsv_clk = *V3(mclk_out); s->mnotes = *V3(mnotes);
+        V3C(s->mix2, mix2); for (unsigned t = 0; t < 8; t++) s->mix2[t][1] = 0;   /* (RESO pasó a ser ANCHO) */
+        V3C(s->scl2, scl2); V3C(s->lfo2, lfo2); V3C(s->arp, arp); s->arp_on = *V3(arp_on);
+#undef V3C
+#undef V3
     } else read_old_song(b, buf + n, ver, np);
     if (ver < 8u) for (unsigned t = 0; t < 8; t++) { static const uint8_t A2[4] = {64, 0, 100, 0}; fg_copy(b->s.arp2[t], A2, 4); }   /* (no la traían) */
-    song_sanitize(&b->s);
+    song_sanitize(b, &b->s);
+    if (ver < 10u) b->s.arp_on &= 0xF0u;                  /* (antes de la v10 solo los sintes tenían ARP) */
     n += ss;
     uint8_t nu = buf[n++];
     if (nu > FBX_UPRE || n + nu * sizeof b->upre[0] > len) { resume_audio(b); return -1; }
@@ -3145,12 +3916,13 @@ int fg_box_unpack(fg_box_t *b, const uint8_t *buf, uint32_t len)
     if (ver >= 8u) {                                      /* el sonido de cada patrón */
         if (n + 2u > len) { resume_audio(b); return -1; }
         b->kit_own = (uint16_t)(buf[n] | buf[n + 1] << 8); n += 2;
-        static fbx_kit_t ref FG_POOL;                         /* (se llena antes de usarse) */
-        kit_take(&b->s, &ref);
+        fbx_kit_t *ref = &kit_ref;
+        kit_take(&b->s, ref);
         for (unsigned p = 0; p < FBX_NP; p++) {
-            if (kit_dec(&b->kit[p], &ref, buf, len, &n)) { resume_audio(b); return -1; }
-            kit_sanitize(&b->kit[p]);
-            ref = b->kit[p];
+            if (kit_dec(&b->kit[p], ref, buf, len, &n, ver >= 12u ? KIT_SZ : ver == 11u ? FBX_KIT_V11 : ver == 10u ? FBX_KIT_V10 : FBX_KIT_V9)) { resume_audio(b); return -1; }
+            kit_sanitize(b, &b->kit[p]);
+            if (ver < 10u) b->kit[p].arp_on &= 0xF0u;
+            *ref = b->kit[p];
         }
     }
     if (ver == 1u) migrate_v1(b);
@@ -3161,6 +3933,9 @@ int fg_box_unpack(fg_box_t *b, const uint8_t *buf, uint32_t len)
         b->nupre = (uint8_t)k;
     }
     if (ver < 7u) migrate_v6(b);
+    if (ver < 10u)                                        /* (hasta la v9 los sonidos del proyecto decían el lugar, no el motor) */
+        for (unsigned k = 0; k < b->nupre; k++) b->upre[k].m = (uint8_t)(b->upre[k].key < 8u && b->upre[k].m < FBX_NM ? DEFMAP[b->upre[k].key][b->upre[k].m] : E_NONE);
+    if (ver < 12u) dub_tipo_v11(b, ver);
     if (ver < 8u) {                                       /* hasta la 0.9 había un solo sonido: es el de todos los patrones */
         b->kit_own = 0;
         for (unsigned p = 0; p < FBX_NP; p++) { kit_take(&b->s, &b->kit[p]); if (pat_used(b, p)) b->kit_own |= (uint16_t)(1u << p); }
@@ -3242,3 +4017,22 @@ void fg_box_idle(fg_box_t *b)
 }
 
 #include "fg_box_proto.h"
+
+/* el cajón del paso: «NOMBRE valor» de un lock, como lo dice la perilla */
+void fbx_lock_text(fg_box_t *b, unsigned t, unsigned i, int v, char *o, unsigned cap)
+{
+    static const char *const ML[4] = {"VOLUMEN", "PANEO", "DELAY", "REVERB"};
+    char val[24];
+    if (i >= 8) { scpy(o, ML[i - 8], cap); scat(o, " ", cap); cati(o, v, cap); return; }
+    if (i == 7 && v != (int)FG_NONE && ((unsigned)v & FGY_TLK)) {   /* DUB: MODO e INVERSIÓN del paso (ya traducidos: son dos palabras por pedazo) */
+        unsigned md = FGY_TLK_M((unsigned)v), in = FGY_TLK_I((unsigned)v);
+        char w[32];
+        o[0] = 0;
+        if (md < FGY_T_N) { fg_tr("MODO", w, sizeof w); scat(o, w, cap); scat(o, " ", cap); fg_tr(TOCA_MO[md], w, sizeof w); scat(o, w, cap); }
+        if (in < FGY_I_N) { if (o[0]) scat(o, " · ", cap); fg_tr("INVERSIÓN", w, sizeof w); scat(o, w, cap); scat(o, " ", cap); fg_tr(TOCA_IN[in], w, sizeof w); scat(o, w, cap); }
+        return;
+    }
+    fmt_param(b, t, i, v, rel_param(b, t, i), val, sizeof val);
+    if (!val[0]) cati(val, v, sizeof val);
+    scpy(o, PL(b, t, i), cap); scat(o, " ", cap); scat(o, val, cap);
+}

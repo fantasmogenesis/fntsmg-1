@@ -9,7 +9,7 @@ int fg_core1_wait(void) { return 0; }
 uint32_t fg_now(void) { return 0; }
 static const uint8_t W2K[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static void run(unsigned ms) { static int32_t o[2 * FG_BLOCK]; double acc = 0; for (unsigned i = 0; i < ms; i++) { B.now++; fg_box_tick(&B, B.now); acc += FG_SR / 1000.0; while (acc >= FG_BLOCK) { acc -= FG_BLOCK; fg_box_audio(&B, o, FG_BLOCK); } fg_box_idle(&B); } }
-static unsigned held_voices(void) { unsigned n = 0; for (int k = 0; k < FGY_VOICES; k++) n += B.SY[0].v[k].on && B.SY[0].v[k].gate != 0; return n; }
+static unsigned held_voices(void) { const fbx_eng_t *e = &B.E[4]; unsigned n = 0; if (e->k == FBX_EK_SYNTH) for (int k = 0; k < FGY_VOICES; k++) n += e->u.synth.v[k].on && e->u.synth.v[k].gate != 0; return n; }
 int main(void)
 {
     int bad = 0;

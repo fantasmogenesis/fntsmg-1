@@ -35,7 +35,12 @@ enum { FG_COND_ALWAYS = 0, FG_COND_FILL = 10, FG_COND_NOFILL = 11 };
 /* automatización de un paso: el valor de la perilla i (FG_NONE si no tiene); poner una tercera reemplaza la segunda */
 #define FG_AU_GET(st, i) ((st)->au[0] == (i) ? (st)->au[1] : (st)->au[2] == (i) ? (st)->au[3] : FG_NONE)   /* 1..9: 1:2 2:2 1:3 2:3 3:3 1:4 2:4 3:4 4:4 */
 enum { FG_SPD_HALF, FG_SPD_1, FG_SPD_2 };
-enum { FG_SEQ_REP4 = 1u << 0, FG_SEQ_REP8 = 1u << 1, FG_SEQ_SOLOPERC = 1u << 2, FG_SEQ_NOKICK = 1u << 3 };
+/* kind: la NOTA (perilla 1) es en semitonos relativa a la de la pista (sintes); toca notas (SOLO BATERÍA lo calla);
+ * FG_SEQ_AZ: la tabla de AZAR (0..7 la percusión: 2·pista + modelo; 8..15 los sintes: 8 + modelo) */
+enum { FG_SEQ_REL = 0x80u, FG_SEQ_NOTAS = 0x40u, FG_SEQ_AZ = 0x0Fu };
+/* los FX de performance del secuenciador: REPITE, AZAR (el orden de los pasos), MÁS GOLPES (golpes suaves en los vacíos
+ * de la batería) y las OCTAVAS de las pistas de notas */
+enum { FG_SEQ_REP4 = 1u << 0, FG_SEQ_REP8 = 1u << 1, FG_SEQ_AZAR = 1u << 2, FG_SEQ_REP2 = 1u << 3 };
 enum { FG_LFO_SIN, FG_LFO_TRI, FG_LFO_SAW, FG_LFO_SQR, FG_LFO_SH };
 
 typedef struct {
@@ -89,12 +94,15 @@ typedef struct {
     /* lo que el secuenciador necesita saber del sonido */
     uint32_t sr;
     uint8_t model[FG_SEQ_T];
+    uint8_t kind[FG_SEQ_T];           /* el motor de la pista: FG_SEQ_REL, FG_SEQ_NOTAS y abajo su tabla de AZAR (FG_SEQ_AZ) */
+    uint8_t kick;                     /* la pista fuente del SIDECHAIN (255: ninguna) */
     uint8_t pbase[FG_SEQ_T][FG_SEQ_NM][8];   /* valores de perilla: base de locks relativos, AZAR y LFO */
     uint8_t mix[FG_SEQ_T][4];
     uint8_t lfo[FG_SEQ_T][4];         /* destino, velocidad, profundidad, forma */
     uint8_t azar[FG_SEQ_T], ahead[FG_SEQ_T];
-    int8_t transp;
-    uint8_t bpm, swing, fill, playing, muteq, perf;
+    int8_t transp;                    /* NOTA BASE (GLO): transpone y es la tónica de la escala (transp mod 12, C = 0) */
+    uint8_t scale;                    /* ESCALA (GLO): las notas que suenan se acomodan a ella (0 = CROMÁTICA, sin acomodar) */
+    uint8_t bpm, swing, fill, playing, muteq, perf, pmask;   /* pmask: las pistas que reciben REPITE, AZAR y FILL */
 
     /* patrón y cadena */
     uint8_t cur, chain[FG_SEQ_CHAIN], nchain, chainpos;
@@ -158,7 +166,7 @@ void fg_seq_model(fg_seq_t *q, unsigned t, unsigned m);
 void fg_seq_mix(fg_seq_t *q, unsigned t, unsigned i, unsigned v);
 void fg_seq_lfo(fg_seq_t *q, unsigned t, const uint8_t v[4]);
 void fg_seq_mutes(fg_seq_t *q, unsigned mute, unsigned solo, int now);   /* now = 0: al compás si muteq */
-void fg_seq_perf(fg_seq_t *q, unsigned seqflags);
+void fg_seq_perf(fg_seq_t *q, unsigned seqflags, unsigned mask);   /* mask: las pistas (bit t) */
 void fg_seq_fill(fg_seq_t *q, int on);
 void fg_seq_queue(fg_seq_t *q, unsigned p);
 void fg_seq_chain(fg_seq_t *q, const uint8_t *list, unsigned n);
@@ -168,4 +176,7 @@ void fg_seq_lfo2(fg_seq_t *q, unsigned t, const uint8_t v[4]);
 void fg_seq_note_at(fg_seq_t *q, unsigned t, unsigned vel, const uint8_t lk[8], int32_t gate, uint32_t at);
 /* SCL pág. 2: i 1 TRANSPONER (64 = 0), 2 HUMANO, 3 DENSIDAD (127 = todos los pasos) */
 void fg_seq_track2(fg_seq_t *q, unsigned t, unsigned i, unsigned v);
+/* las 8 escalas de GLO; fg_seq_snap acomoda el semitono absoluto s (0 = C) a la escala sc con tónica root */
+extern const uint8_t FG_SCALE_N[8], FG_SCALE_I[8][12];
+int fg_seq_snap(unsigned sc, int root, int s);
 void fg_seq_audition(fg_seq_t *q, unsigned t, unsigned vel, const uint8_t lk[8], unsigned key, int32_t hold);

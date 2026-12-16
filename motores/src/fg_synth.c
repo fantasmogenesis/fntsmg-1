@@ -1,4 +1,5 @@
 #include "fg_synth.h"
+#include "fg_seq.h"                                     /* la escala de GLO: FG_SCALE_N, FG_SCALE_I, fg_seq_snap */
 
 static const uint8_t DEF[FGY_MODELS][FGY_NP] = {
     {26, 20, 60, 35, 60, 75, 40, 100},    /* sh: bajo de electro */
@@ -100,10 +101,12 @@ static void sh_render(fgy_voice_t *v, int32_t *out, int32_t lvl, unsigned n)
         if (v->rel) v->env = fg_mul30(v->env, v->kr);
         else if (v->att < (32767 << 12)) { v->att += v->att_inc; if (v->att > (32767 << 12)) v->att = 32767 << 12; if ((v->att << 3) > v->env) v->env = v->att << 3; }
         else v->env = v->tens + fg_mul30(v->env - v->tens, v->kd);
-        int32_t a = fg_mul15((int32_t)(v->amp >> 15), (int32_t)(v->env >> 15));
+        if ((v->ext & 3u) == 3u && v->rel) v->amp = fg_mul30(v->amp, v->kr);
+        int32_t a = v->ext & 1u ? (int32_t)(v->amp >> 15) : fg_mul15((int32_t)(v->amp >> 15), (int32_t)(v->env >> 15));
         if (v->accent) a += a >> 2;
         out[i] += fg_mul15(fg_mul15(fg_soft(y), a), lvl);
-        if ((v->rel || (!v->tens && v->att >= (32767 << 12))) && v->env < (FG_ONE30 >> 11)) v->on = 0;
+        if (v->ext & 1u) { if ((v->ext & 2u) && v->rel && v->amp < (FG_ONE30 >> 11)) v->on = 0; }
+        else if ((v->rel || (!v->tens && v->att >= (32767 << 12))) && v->env < (FG_ONE30 >> 11)) v->on = 0;
     }
 }
 
@@ -332,29 +335,133 @@ static void dron_render(fgy_voice_t *v, int32_t *out, int32_t lvl, unsigned n)
 /* -------------------------------------------------------------- dub --- */
 /* Stab de dub: un acorde de pulsos por un paso bajo que se cierra con CAÍDA, y el eco de cinta de la pista (en la
  * pista, ver fg_synth_render): ECO cuánto entra y cuánto se repite, TIEMPO 1/8 · 1/8 con punto · 1/4 · 3/8,
- * SUCIO el bamboleo, lo oscuro y la saturación de la cinta. */
+ * SUCIO el bamboleo, lo oscuro y la saturación de la cinta.
+ * TOCAR (EDIT pág. 4) decide cómo suena el acorde, todo dentro de la misma voz (un filtro, una envolvente):
+ *   BLOQUE las notas juntas · RASGUEO ARRIBA / ABAJO / ALTERNADO una tras otra, VELOCIDAD ms entre ellas y las últimas
+ *   más suaves · ARPEGIO una a la vez, PULSO el acorde con un ritmo de 16 pasos (VELOCIDAD la división, CAÍDA cuánto
+ *   suena cada golpe; la figura sigue hasta la siguiente nota de la pista o un compás) · ACORDE + BAJO con la
+ *   fundamental una octava abajo. INVERSIÓN acomoda el acorde (AUTO: lo más cerca del anterior de la pista). */
 static const int8_t DUBCH[8][3] = {{0, 3, 7}, {0, 3, 10}, {0, 7, 10}, {0, 4, 7}, {0, 5, 10}, {0, 7, 14}, {0, 3, 15}, {0, 5, 7}};
-static void dub_trig(fgy_voice_t *v, unsigned vel)
+const uint16_t FGY_PULSO[FGY_PULSOS] = {0x1111, 0x4444, 0x1010, 0x5050, 0x5555, 0x4949, 0x1449, 0x4141, 0x9249, 0xDDDD, 0x1401, 0xFFFF};
+unsigned fg_synth_dub_tipo(unsigned v) { return (v > 127u ? 127u : v) * FGY_DUB_TIPOS / 128u; }
+unsigned fg_synth_dub_tipo_v11(unsigned v) { return (v > 127u ? 127u : v) / 16u * 128u / FGY_DUB_TIPOS + 7u; }
+static int dub_fig(unsigned m) { return m == FGY_T_ARPEGIO || m == FGY_T_PULSO; }
+/* el acorde de la voz en semitonos desde su nota, de grave a agudo; inv ya resuelta (AUTO elige al tocar), oct su octava */
+static void dub_inv(int *t, unsigned inv, int oct)
 {
-    env_start(v, vel, 0, fg_decay(v->p[3], 66, 114), FG_DECAY[60]);   /* 130 ms .. 2.6 s */
+    int a = t[0], b = t[1], c = t[2];
+    if (inv == FGY_I_PRIMERA) { t[0] = b; t[1] = c; t[2] = a + 12; }
+    else if (inv == FGY_I_SEGUNDA) { t[0] = c; t[1] = a + 12; t[2] = b + 12; }
+    else if (inv == FGY_I_ABIERTO) { t[1] = c < b + 12 ? c : b + 12; t[2] = c < b + 12 ? b + 12 : c; }
+    for (int k = 0; k < 3; k++) t[k] += oct;
+}
+static void dub_triad(const fg_synth_t *s, const fgy_voice_t *v, int *t)
+{
+    unsigned ti = fg_synth_dub_tipo(v->p[1]), sc = s->scale & 7u;
+    t[0] = 0;
+    if (ti < 8u) { t[1] = DUBCH[ti][1]; t[2] = DUBCH[ti][2]; return; }
+    if (!sc) { t[1] = 3; t[2] = 7; return; }               /* DE LA ESCALA en CROMÁTICA: no hay escala, menor */
+    int n = FG_SCALE_N[sc], nt = v->note_q8 >> 8, sn = fg_seq_snap(sc, s->root, nt);
+    int d = ((sn - s->root) % 12 + 12) % 12, i = 0;
+    while (i < n - 1 && FG_SCALE_I[sc][i] != d) i++;
+    t[0] = sn - nt;                                       /* (la nota ya viene en la escala: 0) */
+    t[1] = t[0] + FG_SCALE_I[sc][(i + 2) % n] + 12 * ((i + 2) / n) - d;   /* la tercera y la quinta de la escala */
+    t[2] = t[0] + FG_SCALE_I[sc][(i + 4) % n] + 12 * ((i + 4) / n) - d;
+}
+static void dub_chord(fg_synth_t *s, fgy_voice_t *v, int pick)
+{
+    int t[3];
+    dub_triad(s, v, t);
+    v->dub.p1 = v->p[1];
+    if (pick && v->dub.inv == FGY_I_AUTO) {               /* AUTO: la inversión (y la octava) más cerca del acorde anterior */
+        unsigned bi = FGY_I_FUND; int bo = 0, bc = 0x7FFFFFFF;
+        if (s->lastch[0])
+            for (unsigned i = FGY_I_FUND; i <= FGY_I_SEGUNDA; i++)
+                for (int o = -12; o <= 0; o += 12) {
+                    int c[3] = {t[0], t[1], t[2]}, cost = 0;
+                    dub_inv(c, i, o);
+                    for (int k = 0; k < 3; k++) { int e = v->note_q8 + c[k] * 256 - s->lastch[k]; cost += e < 0 ? -e : e; }
+                    if (cost < bc) { bc = cost; bi = i; bo = o; }
+                }
+        v->dub.inv = (uint8_t)bi; v->dub.top = (uint8_t)(bo + 12);
+    }
+    v->dub.iv[3] = (int16_t)(t[0] - 12);                  /* el bajo: la fundamental una octava abajo */
+    dub_inv(t, v->dub.inv, (int)v->dub.top - 12);
+    for (int k = 0; k < 3; k++) v->dub.iv[k] = (int16_t)t[k];
+}
+static void dub_trig(fg_synth_t *s, fgy_voice_t *v, unsigned vel, unsigned tl)
+{
+    unsigned m = s->toca[0], inv = s->toca[3];
+    if (tl & FGY_TLK) { if (FGY_TLK_M(tl) < FGY_T_N) m = FGY_TLK_M(tl); if (FGY_TLK_I(tl) < FGY_I_N) inv = FGY_TLK_I(tl); }
+    if (m >= FGY_T_N) m = FGY_T_BLOQUE;
+    if (inv >= FGY_I_N) inv = FGY_I_FUND;
+    v->dub.mode = (uint8_t)m; v->dub.inv = (uint8_t)inv; v->dub.top = 12;
+    dub_chord(s, v, 1);
+    for (int k = 0; k < 3; k++) s->lastch[k] = (int16_t)(v->note_q8 + v->dub.iv[k] * 256);
+    v->dub.nv = m == FGY_T_BAJO ? 4 : 3;
+    for (int k = 0; k < 4; k++) { v->dub.gn[k] = m == FGY_T_BAJO ? 24576 : 32768; v->dub.on[k] = 0; }
+    uint32_t step = s->step ? s->step : 5337u;
+    if (m >= FGY_T_ARRIBA && m <= FGY_T_ALTERNADO) {      /* RASGUEO: 0..120 ms entre notas, cada una ~1.2 dB más suave */
+        unsigned up = m == FGY_T_ARRIBA || (m == FGY_T_ALTERNADO && !s->alt), D = s->toca[1] * (FG_SR * 120u / 1000u) / 127u;
+        if (m == FGY_T_ALTERNADO) s->alt ^= 1u;
+        for (unsigned j = 0; j < 3u; j++) { unsigned k = up ? j : 2u - j; v->dub.on[k] = j * D; v->dub.gn[k] = 32768 - (int32_t)j * 4096; }
+    }
+    if (dub_fig(m)) {                                     /* ARPEGIO y PULSO: la figura a tempo, cada golpe con su CAÍDA */
+        static const uint16_t DQ[4] = {512, 256, 171, 128};   /* 1/8 · 1/16 · 1/16 T · 1/32 en dieciseisavos (Q8) */
+        unsigned z = s->toca[1] * 4u / 128u;
+        v->dub.dq8 = z == 2u ? step * 512u / 3u : step * DQ[z];
+        v->dub.arp = (uint8_t)(s->toca[2] < FGY_ARPS ? s->toca[2] : FGY_ARPS - 1u);
+        v->dub.pat = FGY_PULSO[s->toca[2] < FGY_PULSOS ? s->toca[2] : 0];
+        v->dub.pk = fg_decay(v->p[3], 66, 114);
+        if (m == FGY_T_ARPEGIO) for (int k = 0; k < 4; k++) v->dub.gn[k] = 0;
+        env_start(v, vel, 0, FG_ONE30, FG_DECAY[60]);     /* (la voz se queda arriba: los golpes son los que caen) */
+        if (v->gate != FGY_HOLD) v->gate = step * 16u;    /* del secuenciador: hasta la siguiente nota o un compás */
+    } else env_start(v, vel, 0, fg_decay(v->p[3], 66, 114), FG_DECAY[60]);   /* 130 ms .. 2.6 s */
     v->env = FG_ONE30; v->ke = fg_decay(v->p[3], 50, 105);
     v->y[0] = v->y[1] = 0;
 }
-static void dub_render(fgy_voice_t *v, int32_t *out, int32_t lvl, unsigned n)
+/* ARPEGIO y PULSO: el siguiente golpe de la figura */
+static void dub_hit(fgy_voice_t *v)
+{
+    unsigned k = v->dub.k++;
+    if (v->dub.mode == FGY_T_PULSO) {
+        if (!((v->dub.pat >> (k & 15u)) & 1u)) return;
+    } else {
+        static const uint8_t SB[4] = {0, 1, 2, 1};
+        unsigned c = v->dub.arp == 0 ? k % 3u : v->dub.arp == 1 ? 2u - k % 3u : v->dub.arp == 2 ? SB[k & 3u] : 0u;
+        if (v->dub.arp == 3) { c = (unsigned)(fg_rand(&v->rng) >> 16) % 3u; if (k && c == v->dub.cur) c = (c + 1u) % 3u; }
+        for (int i = 0; i < 4; i++) v->dub.gn[i] = 0;
+        v->dub.gn[c] = 32768; v->dub.cur = (uint8_t)c; v->gpos[c] = 0;
+    }
+    v->dub.pa = FG_ONE30; v->env = FG_ONE30;
+}
+static void dub_render(fg_synth_t *sy, fgy_voice_t *v, int32_t *out, int32_t lvl, unsigned n)
 {
     int32_t g = 0;
+    unsigned nv = v->dub.nv, fig = dub_fig(v->dub.mode), ras = v->dub.mode >= FGY_T_ARRIBA && v->dub.mode <= FGY_T_ALTERNADO;
     for (unsigned i = 0; i < n && v->on; i++) {
         if ((v->cnt++ & 15u) == 0) {
-            const int8_t *ch = DUBCH[v->p[1] * 8u / 128u];
-            for (int k = 0; k < 3; k++) v->gwinc[k] = fg_note_inc(v->note_q8 + ch[k] * 256);
+            if (v->p[1] != v->dub.p1) dub_chord(sy, v, 0);  /* TIPO se movió: el acorde que suena también */
+            for (unsigned k = 0; k < nv; k++) v->gwinc[k] = fg_note_inc(v->note_q8 + v->dub.iv[k] * 256);
             int32_t idx = 200 + (int32_t)v->p[2] * 600 / 127 + (int32_t)(((int64_t)(v->env >> 15) * 260) >> 15);
             g = FG_CUT_G[idx > 1023 ? 1023 : idx];
         }
+        uint32_t fc = v->dub.fc++;
+        if (fig && !v->rel && fc >= v->dub.nxt) {
+            dub_hit(v);
+            if (v->dub.k >= 240u) { v->dub.k -= 192u; v->dub.fc -= (uint32_t)((192ull * v->dub.dq8) >> 8); }   /* (k es de 8 bits: sin esto, sostenida, a los 256 golpes zumbaba; 192 deja igual la figura de 3, 4 y 16) */
+            v->dub.nxt = (uint32_t)(((uint64_t)v->dub.k * v->dub.dq8) >> 8);
+        }
         int32_t s = 0;
-        for (int k = 0; k < 3; k++) { s += (v->gpos[k] < 0x60000000u ? 20000 : -12000); v->gpos[k] += v->gwinc[k]; }   /* pulsos de 37 % */
+        for (unsigned k = 0; k < nv; k++) {                /* pulsos de 37 % */
+            if (ras && fc == v->dub.on[k]) v->gpos[k] = 0;
+            if (fc >= v->dub.on[k]) s += ((v->gpos[k] < 0x60000000u ? 20000 : -12000) * v->dub.gn[k]) >> 15;
+            v->gpos[k] += v->gwinc[k];
+        }
         v->y[0] += fg_mul15(g, s - v->y[0]); v->y[1] += fg_mul15(g, v->y[0] - v->y[1]);
         v->env = fg_mul30(v->env, v->ke);
         int32_t a = env_step(v);
+        if (fig) { a = fg_mul15(a, v->dub.pa >> 15); v->dub.pa = fg_mul30(v->dub.pa, v->dub.pk); }
         out[i] += fg_mul15(fg_mul15(fg_soft(v->y[1]), a), lvl);
         if (v->rel && v->amp < 2000) v->on = 0;
     }
@@ -431,7 +538,7 @@ static void reson_render(fgy_voice_t *v, int32_t *out, int32_t lvl, unsigned n)
 static void sample_render(fgy_voice_t *v, int32_t *out, unsigned n)
 {
     if (v->gate != FGY_HOLD) v->gate = v->gate > n ? v->gate - n : 0;
-    if (!v->gate && !v->rel) { v->rel = 1; fg_sampv_release(&v->smp); }
+    if (!v->gate && !v->rel) { v->rel = 1; if ((v->ext & 3u) != 1u) fg_sampv_release(&v->smp); }   /* (la ADSR suelta: sigue en LAZO) */
     if (v->rel && v->kr == FG_DECAY[2]) v->smp.kill = FG_DECAY[2];
     fg_sampv_render(&v->smp, out, n);
     v->on = v->smp.on;
@@ -453,11 +560,25 @@ void fg_synth_param(fg_synth_t *s, unsigned model, unsigned i, unsigned v)
         if (x->on && x->model == model && !(x->locked & (1u << i))) x->p[i] = s->p[model][i];
     }
 }
+void fg_synth_toca(fg_synth_t *s, const uint8_t t[4])
+{
+    static const uint8_t MA[4] = {FGY_T_N - 1, 127, FGY_PULSOS - 1, FGY_I_N - 1};
+    for (int i = 0; i < 4; i++) s->toca[i] = t[i] > MA[i] ? MA[i] : t[i];
+}
+void fg_synth_scale(fg_synth_t *s, unsigned scale, int root) { s->scale = (uint8_t)(scale & 7u); s->root = (int8_t)(((root % 12) + 12) % 12); }
 void fg_synth_model(fg_synth_t *s, unsigned model) { if (model < FGY_MODELS) s->model = (uint8_t)model; }
 static int para_model(unsigned m) { return m == FGY_CUERDAS || m == FGY_TEXTURA || m == FGY_DRON; }
 void fg_synth_trig(fg_synth_t *s, unsigned vel, const uint8_t *ov, unsigned mask, uint32_t gate, unsigned key)
 {
     unsigned k;
+    if (s->model == FGY_DUB)                                     /* la siguiente nota termina el ARPEGIO o el PULSO que sonaba */
+        for (k = 0; k < FGY_VOICES; k++) {
+            fgy_voice_t *v = &s->v[k];
+            if (v->on && v->model == FGY_DUB && dub_fig(v->dub.mode) && !v->rel) {
+                v->gate = 0; v->rel = 1; v->kr = FG_DECAY[8]; v->kd = FG_DECAY[8];
+                v->ext |= (uint8_t)(v->ext ? 2u : 0u);
+            }
+        }
     if (key != 255u && para_model(s->model)) {                  /* parafonía: una tecla más en la voz que ya se sostiene */
         for (k = 0; k < FGY_VOICES; k++) {
             fgy_voice_t *v = &s->v[k];
@@ -482,6 +603,8 @@ void fg_synth_trig(fg_synth_t *s, unsigned vel, const uint8_t *ov, unsigned mask
     fgy_voice_t *v = &s->v[k];
     fg_zero(v, sizeof *v);
     v->key = (uint8_t)key; v->age = ++s->age;
+    unsigned tl = 0;                                             /* DUB: MODO e INVERSIÓN de este paso (FGY_TLK) */
+    if (s->model == FGY_DUB && ov && ((mask >> 7) & 1u) && (ov[7] & FGY_TLK)) { tl = ov[7]; mask &= ~(1u << 7); }
     v->rng = 0x9E3779B9u ^ (s->age * 2654435761u) ^ key;
     v->model = s->model;
     fg_apply_locks(v->p, s->p[s->model], ov, mask, FGY_NP);
@@ -497,6 +620,7 @@ void fg_synth_trig(fg_synth_t *s, unsigned vel, const uint8_t *ov, unsigned mask
     }
     s->last_q8 = v->target_q8;
     v->on = 1;
+    if (s->env && s->env->on) { v->ae.lv = 0; fg_adsr_trig(&v->ae, s->env); } else { v->ae.lv = FG_ONE30; v->ae.st = FGA_DEC; }
     switch (v->model) {
     case FGY_SH: sh_trig(v, vel); break;
     case FGY_ACIDO: acido_trig(v, vel); break;
@@ -504,10 +628,20 @@ void fg_synth_trig(fg_synth_t *s, unsigned vel, const uint8_t *ov, unsigned mask
     case FGY_CUERDAS: cuerdas_trig(v, vel); break;
     case FGY_TEXTURA: textura_trig(v, vel); break;
     case FGY_DRON: dron_trig(v, vel); break;
-    case FGY_DUB: dub_trig(v, vel); break;
+    case FGY_DUB: dub_trig(s, v, vel, tl); break;
     case FGY_RESONADOR: reson_trig(v, vel); break;
     case FGY_SAMPLE: fg_sampv_trig(&v->smp, v->p, vel, 1, v->note_q8); v->on = v->smp.on; break;
     default: break;
+    }
+    if (s->env && s->env->on) {                                  /* EDIT pág. 3 prendida: una ADSR normal. El volumen del motor
+                                                                  * se queda arriba (sin su ataque ni su caída) y ella lo dibuja;
+                                                                  * filtro y timbre siguen con lo suyo. SALIDA 127: la del motor */
+        v->ext = (uint8_t)(1u | (s->env->rkeep ? 2u : 0u));
+        if (v->model != FGY_SH) {                                /* (SH: su envolvente es también la del filtro; se ignora en el volumen) */
+            v->att = 32767 << 12; v->kd = FG_ONE30;
+            if (!(v->ext & 2u)) v->kr = FG_ONE30;
+        }
+        if (v->model == FGY_SAMPLE) v->smp.kd = FG_ONE30;
     }
 }
 unsigned fg_synth_voices(const fg_synth_t *s)
@@ -525,6 +659,7 @@ void fg_synth_limit(fg_synth_t *s, unsigned n)
         if (o < 0) break;
         fgy_voice_t *v = &s->v[o];
         v->gate = 0; v->rel = 1; v->kr = FG_DECAY[2]; v->kd = FG_DECAY[2];   /* ~4 ms: sin clic, pero ya */
+        v->ext |= (uint8_t)(v->ext ? 2u : 0u);
         if (v->att < (32767 << 12)) v->att = 32767 << 12;
     }
 }
@@ -570,26 +705,50 @@ static void dub_eco(fg_synth_t *s, int32_t *x, unsigned n)
     }
 }
 
+static void voice_render(fg_synth_t *s, fgy_voice_t *v, int32_t *tmp, unsigned n)
+{
+    int32_t lvl = sq2(v->p[7]) * 2;
+    switch (v->model) {
+    case FGY_SH: sh_render(v, tmp, lvl, n); break;
+    case FGY_ACIDO: acido_render(v, tmp, lvl, n); break;
+    case FGY_FM: fm_render(v, tmp, lvl, n); break;
+    case FGY_CUERDAS: cuerdas_render(v, tmp, lvl, n); break;
+    case FGY_TEXTURA: textura_render(v, tmp, lvl, n); break;
+    case FGY_DRON: dron_render(v, tmp, lvl, n); break;
+    case FGY_DUB: dub_render(s, v, tmp, lvl, n); break;
+    case FGY_RESONADOR: reson_render(v, tmp, lvl, n); break;
+    case FGY_SAMPLE: sample_render(v, tmp, n); break;
+    default: v->on = 0; break;
+    }
+}
+/* una voz con su envolvente: aparte, para que la ganancia sea solo suya (las voces se suman en tmp) */
+static void voice_env(fg_synth_t *s, fgy_voice_t *v, int32_t *tmp, unsigned n, int32_t g0, int32_t g1)
+{
+    int32_t vb[FG_BLOCK];
+    fg_zero(vb, n * sizeof *vb);
+    voice_render(s, v, vb, n);
+    fg_adsr_apply(vb, n, g0, g1);
+    for (unsigned i = 0; i < n; i++) tmp[i] += vb[i];
+}
 void fg_synth_render(fg_synth_t *s, int32_t *out, unsigned n)
 {
     int32_t tmp[FG_BLOCK];
     fg_zero(tmp, n * sizeof *tmp);
+    const fg_adsr_k_t *ek = s->env && s->env->on ? s->env : 0;
     for (int k = 0; k < FGY_VOICES; k++) {
         fgy_voice_t *v = &s->v[k];
         if (!v->on) continue;
-        int32_t lvl = sq2(v->p[7]) * 2;
-        switch (v->model) {
-        case FGY_SH: sh_render(v, tmp, lvl, n); break;
-        case FGY_ACIDO: acido_render(v, tmp, lvl, n); break;
-        case FGY_FM: fm_render(v, tmp, lvl, n); break;
-        case FGY_CUERDAS: cuerdas_render(v, tmp, lvl, n); break;
-        case FGY_TEXTURA: textura_render(v, tmp, lvl, n); break;
-        case FGY_DRON: dron_render(v, tmp, lvl, n); break;
-        case FGY_DUB: dub_render(v, tmp, lvl, n); break;
-        case FGY_RESONADOR: reson_render(v, tmp, lvl, n); break;
-        case FGY_SAMPLE: sample_render(v, tmp, n); break;
-        default: v->on = 0; break;
+        if ((v->ext & 3u) == 1u && (!ek || ek->rkeep)) {         /* la envolvente se apagó o pasó a la salida del motor */
+            v->ext |= 2u;
+            if (v->kr >= FG_ONE30) v->kr = FG_DECAY[60];
+            if (v->model == FGY_SAMPLE && v->rel) fg_sampv_release(&v->smp);
         }
+        if (ek) {                                                 /* EDIT pág. 3: la envolvente de esta nota encima de la suya */
+            if ((v->rel || !v->gate) && v->ae.st != FGA_REL) v->ae.st = FGA_REL;
+            int32_t g0 = v->ae.lv, g1 = fg_adsr_next(ek, &v->ae, n);
+            if (g0 != FG_ONE30 || g1 != FG_ONE30) { voice_env(s, v, tmp, n, g0, g1); if (!g1 && v->ae.st == FGA_REL) v->on = 0; continue; }
+        }
+        voice_render(s, v, tmp, n);
     }
     /* coro de la pista: CUERDAS lo abre (CORO), DRON es su ENSAMBLE, más lento */
     unsigned cm = s->model, depth = cm == FGY_CUERDAS ? s->p[cm][3] : cm == FGY_DRON ? s->p[cm][5] : 0u;

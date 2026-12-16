@@ -27,7 +27,7 @@ static void tick(unsigned ms)
 {
     static int32_t o[2 * FG_BLOCK]; static uint8_t m[128];
     for (unsigned i = 0; i < ms; i++) {
-        B.now++; fg_box_tick(&B, B.now); if (B.now % 3 == 0) fg_box_audio(&B, o, FG_BLOCK); fg_box_idle(&B);
+        B.now++; B.mirror = fg_box_listening(&B) & 1u; fg_box_tick(&B, B.now); if (B.now % 3 == 0) fg_box_audio(&B, o, FG_BLOCK); fg_box_idle(&B);
         unsigned n; while ((n = fg_box_mirror(&B, m, 0))) out(m, n);              /* los golpes */
         if (B.now % 33 == 0 && (n = fg_box_mirror(&B, m, 1))) out(m, n);   /* el estado, uno por cuadro */
     }

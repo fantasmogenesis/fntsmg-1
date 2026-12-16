@@ -138,7 +138,7 @@ static int px_view(fg_box_t *b, px_view_t *sv, unsigned t, unsigned pg, unsigned
 {
     sv->sel = b->sel; sv->page = b->page; sv->pn = b->pn; sv->nhw = b->nhw; sv->seqmode = b->seqmode; sv->crow = b->crow_cur;
     sv->down = b->down; sv->bdown = b->bdown; sv->wdown = b->wdown;
-    if (pg > 7u || sub > 1u || (pg == 6u ? t >= 16u : t >= 8u)) return 0;
+    if (pg > 7u || sub > 3u || (sub == 2u && pg != 0u && pg != 2u) || (sub == 3u && pg != 5u && pg != 0u) || (pg == 6u ? t >= 16u : t >= 8u)) return 0;   /* (subpágina 2: EDIT la envolvente, FX el gate; 3: GLO pág. 4 y EDIT pág. 4, TOCAR de DUB) */
     b->nhw = 0; b->down = 0; b->bdown = 0; b->wdown = 0;
     if (pg == 6u) { b->crow_cur = (uint8_t)t; b->page = PG_CHAIN; b->pn = 0; }
     else if (pg == 7u) { b->sel = (uint8_t)t; b->page = PG_ARP; b->pn = (uint8_t)sub; }
@@ -183,8 +183,12 @@ static void px_meta(fg_box_t *b, unsigned id)
     case 0: for (unsigned t = 0; t < 8u; t++) n += put_text(o + n, sizeof o - n, TN[t]); break;
     case 1:
         if (a >= 8u) { head(PX_META, id, PX_FUERA); return; }
-        o[n++] = NSTORE[a];                              /* (rev. 8: por lugar; los que salieron van vacíos: no se eligen) */
-        for (unsigned m = 0; m < NSTORE[a]; m++) n += put_text(o + n, sizeof o - n, gone(a, m) != 255u ? "" : fbx_model_name(a, m));
+        o[n++] = FBX_NM;                                 /* (rev. 10: los 16 lugares, cada uno con su motor y su nombre; vacío o de los que salieron: sin nombre) */
+        for (unsigned m = 0; m < FBX_NM; m++) {
+            unsigned e = b->s.eng[a][m];
+            o[n++] = (uint8_t)e;
+            n += put_text(o + n, sizeof o - n, e >= E_N || gone_id(e) != E_NONE ? "" : ENG[e].name);
+        }
         break;
     case 2: case 3: {
         px_view_t sv;
@@ -201,7 +205,7 @@ static void px_meta(fg_box_t *b, unsigned id)
         if (ty == 3u && k >= 4u) { head(PX_META, id, PX_FUERA); return; }
         break; }
     case 4: {
-        if (a >= 8u || bb >= NSTORE[a]) { head(PX_META, id, PX_FUERA); return; }
+        if (a >= 8u || bb >= FBX_NM || b->s.eng[a][bb] >= E_N) { head(PX_META, id, PX_FUERA); return; }
         uint8_t m0 = b->s.model[a], pv[8];
         b->s.model[a] = (uint8_t)bb;                     /* (solo para leer la lista: no se manda al audio) */
         unsigned cnt = preset_count(b, a), ed = b->s.has_edited[a] >> bb & 1u;
@@ -405,10 +409,12 @@ static void px_perilla(fg_box_t *b, unsigned id, int many)
     int v = many ? 0 : rs14();
     if (PX.bad) { head(PX_PERILLA + (unsigned)many, id, PX_NO_ENTIENDO); return; }
     if (!many && pg == 0u && k >= 4u && t < 8u) {        /* ALGO y PRESET */
-        if (k == 4u) {
-            v = (int)model_ok(t, (unsigned)clampi(v, 0, NSTORE[t] - 1));
-            if (b->s.model[t] != v) { b->s.model[t] = (uint8_t)v; post(b, M_MODEL, t, (unsigned)v, 0, 0); clear_acc(b); mark(b); }
-            head(PX_PERILLA, id, PX_BIEN); ws14(b->s.model[t]); w14(px_own(b));
+        if (k == 4u) {                                   /* (rev. 10) el número del motor en el catálogo, en cualquier pista: como ALGO */
+            unsigned e = (unsigned)clampi(v, 0, E_N - 1), g = gone_id(e);
+            int forgot, m = take_slot(b, t, g != E_NONE ? g : e, &forgot);
+            if (m < 0) { head(PX_PERILLA, id, PX_NO_CABE); return; }   /* PISTA LLENA: los 16 lugares los usan los patrones */
+            if (b->s.model[t] != m) { b->s.model[t] = (uint8_t)m; post(b, M_MODEL, t, (unsigned)m, 0, 0); clear_acc(b); mark(b); }
+            head(PX_PERILLA, id, PX_BIEN); ws14(EID(b, t)); w14(px_own(b)); w7(b->s.model[t]);
         } else if (k == 5u) {
             px_preset(b, t, (unsigned)clampi(v, 0, 255));
             head(PX_PERILLA, id, PX_BIEN); ws14(b->preset_idx[t][b->s.model[t]]); w14(px_own(b));
@@ -416,7 +422,7 @@ static void px_perilla(fg_box_t *b, unsigned id, int many)
         return;
     }
     px_view_t sv;
-    if (!px_view(b, &sv, t, pg, sub) || k >= 4u) { head(PX_PERILLA + (unsigned)many, id, PX_FUERA); return; }
+    if (k >= 4u || !px_view(b, &sv, t, pg, sub)) { head(PX_PERILLA + (unsigned)many, id, PX_FUERA); return; }   /* (k antes: si no, la vista de la app se quedaba puesta) */
     if (many) {
         head(PX_PERILLAS, id, PX_BIEN);
         for (unsigned q = 0; q < 4u; q++) { tgt_t g; ws14(target(b, q, &g) ? tget(b, &g) : 0); }
@@ -436,6 +442,8 @@ static void px_perilla(fg_box_t *b, unsigned id, int many)
     px_unview(b, &sv);
     head(PX_PERILLA, id, PX_BIEN); ws14(got); w14(px_own(b));
 }
+/* la pista que llega de la app, antes de ponerla (PASO y PISTA nunca a la vez: una sola para los dos) */
+static fg_track_t px_tmp;   /* (en .bss, no en el pool: el pool va justo) */
 /* un paso o una pista en el formato del proyecto (sección 6.3): el mismo codificador de las ranuras */
 static void px_paso(fg_box_t *b, unsigned id)
 {
@@ -446,11 +454,11 @@ static void px_paso(fg_box_t *b, unsigned id)
     if (PX.bad) { head(PX_PASO, id, PX_NO_ENTIENDO); return; }
     if (p >= FBX_NP || t >= 8u || s >= FG_SEQ_NS) { head(PX_PASO, id, PX_FUERA); return; }
     q[n++] = 0xFF;
-    static fg_track_t tmp FG_POOL;
+    fg_track_t *tmp = &px_tmp;
     uint32_t at = 0;
     fg_step_t st;
-    if (n == 5u || (n == 6u && q[4] == 0)) { fg_seq_clear_track(&tmp); st = tmp.st[0]; }   /* registro 00: paso vacío */
-    else { if (dec_track(&tmp, q, n, &at, PACK_VER)) { head(PX_PASO, id, PX_FORMATO); return; } st = tmp.st[s]; }
+    if (n == 5u || (n == 6u && q[4] == 0)) { fg_seq_clear_track(tmp); st = tmp->st[0]; }   /* registro 00: paso vacío */
+    else { if (dec_track(tmp, q, n, &at, PACK_VER)) { head(PX_PASO, id, PX_FORMATO); return; } st = tmp->st[s]; }
     pause_audio(b);
     b->Q.pat[p].tr[t].st[s] = st;
     resume_audio(b);
@@ -459,7 +467,7 @@ static void px_paso(fg_box_t *b, unsigned id)
 }
 static void px_pista(fg_box_t *b, unsigned id)
 {
-    static uint8_t q[2048] FG_POOL;
+    static uint8_t q[2048];                               /* (en .bss: el pool guarda su margen de 8 KB y la RAM fija tiene de sobra) */
     unsigned p = r7(), t = r7(), wr = r7();
     if (PX.bad || wr > 1u) { head(PX_PISTA, id, PX_NO_ENTIENDO); return; }
     if (p >= FBX_NP || t >= 8u) { head(PX_PISTA, id, PX_FUERA); return; }
@@ -470,11 +478,11 @@ static void px_pista(fg_box_t *b, unsigned id)
         return;
     }
     unsigned n = rpack(q, sizeof q);
-    static fg_track_t tmp FG_POOL;
+    fg_track_t *tmp = &px_tmp;
     uint32_t at = 0;
-    if (PX.bad || dec_track(&tmp, q, n, &at, PACK_VER)) { head(PX_PISTA, id, PX_FORMATO); return; }
+    if (PX.bad || dec_track(tmp, q, n, &at, PACK_VER)) { head(PX_PISTA, id, PX_FORMATO); return; }
     pause_audio(b);
-    b->Q.pat[p].tr[t] = tmp;
+    b->Q.pat[p].tr[t] = *tmp;
     resume_audio(b);
     mark(b);
     head(PX_PISTA, id, PX_BIEN); w14(px_own(b));
@@ -515,7 +523,11 @@ static void px_ajuste(fg_box_t *b, unsigned id)
     unsigned which = r7(), wr = r7();
     int v = wr ? rs14() : 0;
     if (PX.bad) { head(PX_AJUSTE, id, PX_NO_ENTIENDO); return; }
-    if (which != 0u) { head(PX_AJUSTE, id, PX_FUERA); return; }
+    if (which > 1u || (which == 1u && !b->usb_mt)) { head(PX_AJUSTE, id, PX_FUERA); return; }
+    if (which == 1u) {                                   /* AUDIO USB: 0 las 8 pistas, 1 la mezcla */
+        if (wr) { b->usbmix = v != 0; dev_dirty = 1; px_own(b); }
+        head(PX_AJUSTE, id, PX_BIEN); ws14(b->usbmix); return;
+    }
     if (wr) { fg_lang = (uint8_t)clampi(v, 0, FG_LANGS - 1); dev_dirty = 1; px_own(b); }
     head(PX_AJUSTE, id, PX_BIEN); ws14(fg_lang);
 }

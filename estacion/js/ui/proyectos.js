@@ -1,17 +1,17 @@
 // Proyectos: las 16 ranuras del aparato y el autoguardado; abrir una, guardar lo que suena en otra, bajarla o subirla
 // como archivo. El respaldo completo (banco, ranuras y samples) se guarda en esta computadora y se puede bajar como
 // archivo .fntsmg; devolverlo escribe todo de regreso (por ejemplo, después de reinstalar el firmware).
-import { h, icono, aviso, explicar, preguntar, bajarArchivo, kb } from './util.js';
+import { h, icono, aviso, explicar, preguntar, bajarArchivo, kb, cabeza } from './util.js';
 import { t, fecha, cuenta } from '../i18n.js';
 import { E, on, conProtocolo, asegurarParado, releer, OBJ } from '../estado.js';
 import { versionDe } from '../proyecto.js';
 import { Esc } from '../proto.js';
 import * as alm from '../almacen.js';
 
-let raiz, ranuras = null, err = null, respaldos = [], tarea = null;
+let raiz, ranuras = null, err = null, respaldos = [], tarea = null, elegida = 0;
 
 export function montar(el) {
-  raiz = el;
+  raiz = el; el.classList.add('fw');
   const offs = [on('ranuras', leer), on('conexion', () => { ranuras = null; leer(); })];
   leer(); leerRespaldos();
   return () => offs.forEach(f => f());
@@ -136,33 +136,48 @@ async function borrarRespaldo(r) {
 }
 
 /* ---- pantalla ---- */
+const dos = n => String(n).padStart(2, '0');
+/* las 16 ranuras como los patrones del aparato: tocar una la elige y sus botones salen a un lado (o abajo) */
+function caja(r, i) {
+  const auto = i === 16, lleno = !!r.largo;
+  return h('button.ranura' + (lleno ? '.usada' : '') + (auto ? '.auto' : ''), { type: 'button', 'data-i': i, 'aria-pressed': i === elegida,
+    'aria-label': (auto ? t('pro.autoguardado') : t('pro.ranuraN', { n: i + 1 })) + ' · ' + (lleno ? kb(r.largo) : t('pro.vacia')),
+    onclick: () => { elegida = i; dibujar(); raiz.querySelector(`.ranura[data-i="${i}"]`)?.focus({ preventScroll: true }); } },
+    h('b', {}, auto ? t('pro.autoguardado') : i + 1), h('small', {}, lleno ? kb(r.largo) : t('pro.vacia')));
+}
+function ficha(i, r) {
+  const auto = i === 16, lleno = !!r?.largo, ocup = !!tarea;
+  const b = (cls, ico, texto, fn) => h('button.btn' + cls, { type: 'button', disabled: ocup, onclick: fn }, ico ? icono(ico) : null, texto);
+  const acciones = [
+    lleno && !auto ? b('.ancho', null, t('pro.abrir'), () => abrirRanura(i)) : null,
+    !auto ? b((lleno ? '.g' : '') + '.ancho', null, t('pro.guardarAqui'), () => guardarEn(i)) : null,
+    lleno ? b('.g', 'bajar', t('pro.bajarArchivo'), () => bajar(i)) : null,
+    !auto ? b('.g', 'subir', t('pro.subirArchivo'), () => subir(i)) : null,
+    lleno && !auto ? b('.g.ancho', 'basura', t('borrar'), () => borrarRanura(i)) : null];
+  return h('div.ficha', {}, h('div', {}, h('h2', {}, auto ? t('pro.autoguardado') : t('pro.ranuraN', { n: dos(i + 1) })),
+      h('span.estado', {}, lleno ? t('pro.proyecto') + ' · ' + kb(r.largo) : t('pro.vacia'))),
+    h('div.acciones', {}, ...acciones),
+    !auto ? h('p.muted', {}, t('pro.guardarAquiAyuda')) : null);
+}
 function dibujar() {
   if (!raiz) return;
-  raiz.replaceChildren();
-  raiz.append(h('div.top', {}, h('div', {}, h('div.eyebrow', {}, t('pro.eyebrow')), h('h1', {}, t('nav.proyectos')))));
+  raiz.replaceChildren(cabeza(t('nav.proyectos'), t('pro.eyebrow')));
   if (tarea) raiz.append(h('div.banda', {}, h('p', {}, tarea.texto), h('div.prog.tarea', { style: { flex: 1, minWidth: '160px' } }, h('i', { style: { width: (tarea.p * 100) + '%' } }))));
-  const p = h('section.panel', {}, h('header', {}, h('div', {}, h('h3', {}, t('pro.ranuras')), h('p.muted.chico', {}, t('pro.ranurasAyuda')))));
+  const p = h('section.panel', {}, h('header', {}, h('div', {}, h('h3', {}, t('pro.ranuras')), h('p.muted', {}, t('pro.ranurasAyuda')))));
   if (!conProtocolo()) p.append(h('div.vacio', {}, icono('usb'), t('pro.conecta')));
   else if (err) p.append(h('div.banda.mal', {}, h('p', {}, explicar(err)), h('button.btn.g.mini', { onclick: leer }, t('reintentar'))));
   else if (!ranuras) p.append(h('p.muted', {}, t('cargando')));
-  else p.append(h('div.ranuras', {}, ...ranuras.slice(0, 17).map((r, i) => {
-    const auto = i === 16, lleno = !!r.largo, ocup = !!tarea;
-    return h('div.ranura' + (lleno ? '' : '.vacia'), {},
-      h('div.fila', { style: { justifyContent: 'space-between' } }, h('span.num', {}, auto ? 'A' : i + 1), h('span.chico.muted', {}, lleno ? kb(r.largo) : t('pro.vacia'))),
-      h('span.eyebrow', {}, auto ? t('pro.autoguardado') : lleno ? t('pro.proyecto') : ''),
-      h('div.acc', {},
-        lleno && !auto ? h('button.btn.g.mini', { disabled: ocup, onclick: () => abrirRanura(i) }, t('pro.abrir')) : null,
-        !auto ? h('button.btn.g.mini', { disabled: ocup, onclick: () => guardarEn(i), title: t('pro.guardarAquiAyuda') }, t('pro.guardarAqui')) : null,
-        lleno ? h('button.ico', { disabled: ocup, 'aria-label': t('pro.bajarArchivo'), onclick: () => bajar(i) }, icono('bajar')) : null,
-        !auto ? h('button.ico', { disabled: ocup, 'aria-label': t('pro.subirArchivo'), onclick: () => subir(i) }, icono('subir')) : null,
-        lleno && !auto ? h('button.ico', { disabled: ocup, 'aria-label': t('borrar'), onclick: () => borrarRanura(i) }, icono('basura')) : null));
-  })));
-  const rp = h('section.panel', {}, h('header', {}, h('div', {}, h('h3', {}, t('pro.respaldos')), h('p.muted.chico', {}, t('pro.respaldosAyuda'))),
+  else {
+    const l = ranuras.slice(0, 17);
+    if (!l[elegida]) elegida = 0;
+    p.append(h('div.pro', {}, h('div.ranuras', {}, ...l.map(caja)), ficha(elegida, l[elegida])));
+  }
+  const rp = h('section.panel', {}, h('header', {}, h('div', {}, h('h3', {}, t('pro.respaldos')), h('p.muted', {}, t('pro.respaldosAyuda'))),
     h('div.fila', {}, h('button.btn.g', { onclick: abrirArchivoRespaldo }, icono('archivo'), t('pro.abrirRespaldo')),
       h('button.btn', { disabled: !conProtocolo() || !!tarea, onclick: respaldar }, icono('copia'), t('pro.respaldar')))));
   if (!respaldos.length) rp.append(h('div.vacio', {}, icono('copia'), h('b', {}, t('pro.sinRespaldos')), h('span.chico', {}, t('pro.sinRespaldosAyuda'))));
   else rp.append(h('div.lista', {}, ...respaldos.map(r => h('div', {},
-    h('span.nom', {}, fecha(r.fecha)), h('span.muted.chico', {}, t('pro.resumen', { r: cuenta(r.ranuras.slice(0, 16).filter(Boolean).length, 'cnt.proyecto'), s: cuenta(r.samples.length, 'cnt.sample'), v: r.version || '' })),
+    h('span.nom', {}, fecha(r.fecha)), h('span.muted.chico.sobra', {}, t('pro.resumen', { r: cuenta(r.ranuras.slice(0, 16).filter(Boolean).length, 'cnt.proyecto'), s: cuenta(r.samples.length, 'cnt.sample'), v: r.version || '' })),
     h('button.btn.g.mini', { disabled: !conProtocolo() || !!tarea, onclick: () => devolver(r) }, t('pro.devolver')),
     h('button.ico', { 'aria-label': t('pro.bajarArchivo'), onclick: () => bajarRespaldo(r) }, icono('bajar')),
     h('button.ico', { 'aria-label': t('borrar'), onclick: () => borrarRespaldo(r) }, icono('basura'))))));

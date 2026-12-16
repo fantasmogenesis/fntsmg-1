@@ -57,7 +57,7 @@ int main(int argc, char **argv)
         shot(&V, cell++);
     }
     /* un compás con todo sonando, sin efectos y luego con cada efecto */
-    const uint32_t FX[] = {0, FGP_LP, FGP_HP, FGP_BITS, FGP_THROW, FGP_RISER, FGP_STUT16, FGP_REV};
+    const uint32_t FX[] = {0, FGP_SBF, FGP_LOCUT, FGP_BITS, FGP_STUT16T, FGP_PHASER, FGP_STUT16, FGP_DUB};
     for (int f = 0; f < 8; f++) {
         fg_vis_init(&V, mem, W, W, 8, 99);
         ui.perf = 0;
@@ -82,7 +82,7 @@ int main(int argc, char **argv)
         static fg_vis_t M;
         void *mm = malloc(fg_vis_size(128, 64, 4));
         fg_vis_init(&M, mm, 128, 64, 4, 5);
-        fg_vis_ui_t u2 = ui; u2.view = FG_VIEW_VIS; u2.perf = FGP_LP | FGP_HP | FGP_BITS | FGP_THROW | FGP_RISER | FGP_REV;
+        fg_vis_ui_t u2 = ui; u2.view = FG_VIEW_VIS; u2.perf = FGP_BITS | FGP_LOCUT | FGP_STUT16;
         uint8_t band[FG_VIS_BAND * 16];
         for (int k = 0; k < 30; k++) {
             if (k % 4 == 0) for (int t = 0; t < 8; t++) fg_vis_hit(&M, t, t < 4 ? k & 1 : k % 6, 110, p, u2.now_ms);

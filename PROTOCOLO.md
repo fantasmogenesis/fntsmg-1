@@ -2,8 +2,8 @@
 
 Contrato entre el firmware FNTSMG-1 y la app companion (`estacion/`). La app solo habla con el aparato por lo que dice este documento. Si necesita algo que aquí no está, se pide un cambio a este documento antes de programarlo.
 
-- **Versión del protocolo:** 1, revisión 8 (2-nov-2026). Es la que implementa el firmware; los cambios contra la revisión 1 están en el Historial, al final.
-- **Firmware que lo implementa:** 0.10 (formato de proyecto 9; la revisión 7 era el formato 8). La 0.9 implementa hasta la revisión 6. El 0.8.7 de la beta solo tiene el espejo (sección 9).
+- **Versión del protocolo:** 1, revisión 12 (14-dic-2026). Es la que implementa el firmware; los cambios contra la revisión 1 están en el Historial, al final.
+- **Firmware que lo implementa:** 0.11 (formato de proyecto 12; TOCAR de DUB). La 0.10 implementa la revisión 8 (formato 9; la revisión 7 era el formato 8) y la 0.9 hasta la revisión 6. El 0.8.7 de la beta solo tiene el espejo (sección 9). La app sabe cuál habla por el formato de `INFO`: desde el 10, `PERILLA` de ALGO y `META` tipo 1 van por número de motor (revisión 10).
 - **Dueño:** la sesión del firmware (`motores/src/fg_box.c`, `vendor/Felucca/firmware/src/fgbox.c`). La sesión de la companion no toca firmware.
 - **Cuándo cambia el número de versión:** un comando nuevo no lo cambia, porque la app lo descubre con `INFO`. Cambiar el significado de un comando que ya existe sí lo sube.
 
@@ -197,14 +197,14 @@ Pregunta: `tipo` (`u7`) y luego argumentos.
 | tipo | Argumentos (`u7` cada uno, salvo el valor) | Respuesta |
 |---|---|---|
 | 0 pistas | | 8 textos |
-| 1 modelos | pista | cuántos (1 byte) y sus nombres, por lugar (rev. 8: los que salieron van con nombre vacío; ver 6.2, v9) |
+| 1 modelos | pista | cuántos (1 byte) y, por lugar, su motor y su nombre. Rev. 10: los 16 lugares; cada uno trae el número del motor en el catálogo (1 byte, 255 = vacío; tabla en 6.2, v10) y luego su nombre. Un lugar vacío o con uno que salió va sin nombre. Hasta la rev. 9: solo los nombres, por lugar, sin el byte del motor |
 | 2 perillas | pista, página, subpágina | 4 grupos: nombre, mínimo y máximo (`int16` little endian cada uno). Nombre vacío: esa perilla no hace nada ahí (mínimo y máximo en 0) |
 | 3 valores | pista, página, subpágina, perilla, valor `s14` | el texto que mostraría la pantalla para ese valor («1/16», «MENOR», «−3 ST») |
-| 4 presets | pista, modelo | cuántos (1 byte) y sus nombres, en el orden de la perilla PRESET: EDITADO (si hay), INICIAL, los de fábrica, en SAMPLE todos los samples (de fábrica y TUYOS, en orden de lugar), los del banco |
+| 4 presets | pista, lugar (rev. 10: cualquiera de los 16 que tenga motor) | cuántos (1 byte) y sus nombres, en el orden de la perilla PRESET: EDITADO (si hay), INICIAL, los de fábrica, en SAMPLE todos los samples (de fábrica y TUYOS, en orden de lugar), los del banco |
 | 5 samples | banco (0 BOMBOS, 1 CAJAS, 2 TEXTURAS, 3 TUYOS) | cuántos (1 byte) y, por sample, su lugar (1 byte: el valor de la perilla SAMPLE) y su nombre |
 | 6 listas | 0 condiciones, 1 escalas, 2 formas de LFO, 3 destinos de LFO (+ pista), 4 efectos de performance | cuántos (1 byte) y sus nombres |
 
-La respuesta entera es un solo bloque empacado (7 en 8). Adentro, los textos van en UTF-8, cada uno terminado en 0, y los números en binario como dice la tabla. Las páginas son las de `PERILLA`; la 7 (ARP) solo tiene perillas en los sintes (pistas 4..7).
+La respuesta entera es un solo bloque empacado (7 en 8). Adentro, los textos van en UTF-8, cada uno terminado en 0, y los números en binario como dice la tabla. Las páginas son las de `PERILLA`; la 7 (ARP) depende del motor que suena (ver `PERILLA`).
 
 La regla aprobada sigue: los nombres de motores y de presets no se traducen, en ningún idioma.
 
@@ -303,7 +303,7 @@ Pregunta:
 |---|---|
 | pista | `u7` (0..7; en CADENA, la fila 0..15) |
 | página | `u7`: 0 EDIT, 1 ENV, 2 FX, 3 SCL, 4 LFO, 5 GLO, 6 CADENA, 7 ARP |
-| subpágina | `u7` (0 o 1, la segunda vuelta del botón) |
+| subpágina | `u7` (0 o 1, la segunda vuelta del botón; 2 en EDIT y FX desde la 0.11; 3 en GLO y, con DUB, en EDIT) |
 | perilla | `u7` (0..3, K1..K4) |
 | valor | `s14` |
 
@@ -315,12 +315,20 @@ Qué hay en cada página: lo da `META` tipo 2. Hoy:
 |---|---|---|
 | EDIT | perillas 1–4 del motor | perillas 5–7 del motor y AZAR |
 | ENV | VOLUMEN, PANEO, DELAY, REVERB | FILTRO, ANCHO, SATURA, SIDECHAIN |
-| FX (global) | DELAY TIEMPO, DELAY REPITE, REVERB TAMAÑO, FILTRO | DELAY TONO, REVERB TONO, DRIVE, COMPRESIÓN |
+| FX (global) | DELAY TIEMPO, DELAY REPETICIONES, REVERB TAMAÑO, FILTRO | DELAY TONO, REVERB TONO, DRIVE, COMPRESIÓN |
 | SCL | LARGO, VELOCIDAD, GOLPES, ROTAR (del patrón que suena) | MOVER, TRANSPONER, HUMANO, DENSIDAD |
 | LFO | DESTINO, VELOCIDAD, PROFUNDIDAD, FORMA | lo mismo del LFO 2 |
 | GLO (global) | TEMPO, SWING, RAÍZ, ESCALA | MUTES, RELOJ, IDIOMA, NOTAS Y CC (0.9) |
 | CADENA | PATRÓN, VECES, (nada), CADENA | |
-| ARP (sintes) | MODO, VELOCIDAD, OCTAVAS, SOSTENER | LARGO, REPETIR, PROBABILIDAD, ACENTO (0.10) |
+| ARP (rev. 10: según el motor) | MODO, VELOCIDAD, OCTAVAS, SOSTENIDO (de golpe: REPETIR NOTA, VELOCIDAD, nada, SOSTENIDO) | LARGO, REPETIR, PROBABILIDAD, ACENTO (0.10) |
+
+Subpágina 3 (rev. 10, formato 10): solo en GLO. K1 es SIDECHAIN: la pista que agacha a las demás, 0..7 (PISTA 1 a PISTA 8) u 8, NINGUNA (`duck_src`, 255). K2 METRÓNOMO 0..2 (NO, AL GRABAR, SIEMPRE), K3 VOL. CLIC 0..127 y K4 CUENTA 0..1; estos tres son ajustes del aparato, no del proyecto. Lo que cada pista se agacha es su SIDECHAIN de ENV pág. 2; en la fuente, esa perilla dice «(MANDA)».
+
+Subpágina 2 (0.11, formato 11): EDIT es la envolvente de la pista, ATAQUE, CAÍDA, SOSTÉN, SALIDA (`env[t][0..3]`, del sonido de cada patrón; en la percusión SOSTÉN y SALIDA no existen: nombre vacío). De fábrica 0, 127, 127, 127: no cambia el sonido. FX (global) es el gate, GATE 0..16 (0 = NO, 1..16 el patrón), RITMO 0..5 (1/8, 1/16, 1/32 y sus tresillos), PROFUNDIDAD 0..127, PISTAS 0..3 (TODAS, SIN BOMBO, BATERÍA, SINTES) (`gate[4]`, de todo el proyecto).
+
+Subpágina 3 de EDIT (rev. 11, formato 12): solo con DUB, TOCAR (con otro motor las cuatro perillas tienen nombre vacío). MODO 0..6 (BLOQUE, RASGUEO ARRIBA, RASGUEO ABAJO, RASGUEO ALTERNADO, ARPEGIO, PULSO, ACORDE + BAJO), VELOCIDAD 0..127 (en el rasgueo, 0 a 120 ms entre notas; en ARPEGIO y PULSO la división 1/8, 1/16, 1/16 T, 1/32, de 32 en 32, y el aparato la deja en el centro de la suya: 16, 48, 80 o 112), PATRÓN 0..11 (en PULSO, el ritmo: NEGRAS, CONTRA, SKANK, SKANK DOBLE, CORCHEAS, TRESILLO, CLAVE, CHARLESTON, PUNTILLO, GALOPE, RESPUESTA, TODOS; en ARPEGIO 0..3: SUBE, BAJA, SUBE Y BAJA, AZAR), INVERSIÓN 0..4 (FUNDAMENTAL, 1.ª, 2.ª, ABIERTO, AUTO) (`toca[t][0..3]`, del sonido de cada patrón). De fábrica 0, 40, 0, 0: suena como antes. `META` tipo 3 da el texto de cada valor según el MODO.
+
+Subpágina 4 de FX (rev. 12, formato 13): LUGARES, qué FX de performance tiene cada blanca. Se elige en el aparato (una blanca escoge el lugar, K1 EFECTO, K2 LUGAR, K4 DE FÁBRICA); `PERILLA` no la acepta. Vive en `fxsel[16]` de la canción.
 
 Desde la 0.10 (revisión 7):
 
@@ -328,13 +336,15 @@ Desde la 0.10 (revisión 7):
 - **ARP MODO** va de 0 a 5: 0 es NO (el arpegiador apagado) y 1 a 5 son ARRIBA, ABAJO, SUBE Y BAJA, AL AZAR y COMO TOCAS. Prender el arpegiador es poner MODO en 1 o más; ya no hay botón aparte. En el proyecto sigue igual: `arp[t][0]` guarda el modo 0..4 y `arp_on` el bit.
 - **ARP subpágina 1:** LARGO 0..127 (64 = como siempre; abajo más corto, arriba más largo), REPETIR 0..3 (cada nota 1 a 4 veces), PROBABILIDAD 0..100 (de que suene cada nota), ACENTO 0..3 (no, o la primera de cada 2, 3 o 4 notas más fuerte).
 
+Desde la revisión 10 (formato 10), **el ARP es del motor, no de la pista**, en las 8 pistas. Un motor que toca notas (los sintes, los nuevos de sinte y SAMPLE, en cualquier pista) tiene el ARP de siempre. Un motor de golpe (los de percusión, también en una pista de sinte) tiene NOTE REPEAT: K1 se llama NOTE REPEAT y va de 0 a 1 (NO, SÍ: prende y apaga, en el mismo `arp_on`), OCTAVAS no existe (nombre vacío) y lo demás queda igual; sostener una tecla repite el golpe al RITMO. `META` tipo 2 dice cuál toca. En la envolvente (EDIT subpágina 2), SOSTÉN y SALIDA existen con los motores que sostienen la nota (los sintes y los nuevos de sinte; SAMPLE solo en las pistas 4..7).
+
 SOSTENER (página 7, perilla 3, 0 o 1, por pista) vale también con el arpegiador apagado: las notas que se sueltan siguen sonando hasta que se toca otra nota o acorde (un pad), y apagarlo las calla. Es el HOLD de la app. Lo grabado con REC suena hasta el siguiente golpe de la pista, así que una nota sostenida se graba igual.
 
 Notas:
 
 - MOVER es una acción, no un valor guardado: mueve los pasos de la pista `valor` lugares.
 - IDIOMA es ajuste del aparato. También se cambia con `AJUSTE`.
-- Para cambiar de modelo, la página es 0 y la perilla es 4 (la perilla ALGO del aparato). Para el preset, la perilla es 5 (PRESET): el valor es el número de preset de `META` tipo 4, y cargarlo pisa las 8 perillas del motor. Si el sonido de ahora no es el del preset elegido, antes queda guardado como EDITADO, igual que al girar PRESET.
+- Para cambiar de motor, la página es 0 y la perilla es 4 (la perilla ALGO del aparato). **Rev. 10:** el valor es el número del motor en el catálogo (0..28, tabla en 6.2, v10), en cualquier pista; uno que salió se cambia por su reemplazo. El aparato le busca lugar como ALGO: el que ya lo tiene; si no, uno vacío; si no, uno que ningún patrón use (primero uno con sus perillas de fábrica; si no, uno editado, que pierde lo suyo). El que entra a un lugar nuevo llega con sus perillas de fábrica (INICIAL) y sin EDITADO. La respuesta trae el motor que quedó (`s14`), el contador y, al final, el lugar (`u7`, el índice de `model`). Si los 16 lugares de la pista los usan los patrones, contesta `NO_CABE` y no cambia nada: es el PISTA LLENA de la pantalla. Hasta la rev. 9 el valor era el lugar (0..15) y la respuesta no traía el lugar. Para el preset, la perilla es 5 (PRESET): el valor es el número de preset de `META` tipo 4, y cargarlo pisa las 8 perillas del motor. Si el sonido de ahora no es el del preset elegido, antes queda guardado como EDITADO, igual que al girar PRESET.
 - La perilla SAMPLE (página 0, perilla 1 en SAMPLE) solo acepta lugares con sample. Si llega un lugar vacío, el aparato pone el más cercano hacia abajo (o hacia arriba, si abajo no hay) y la respuesta trae cuál quedó.
 
 ### 0x31 PERILLAS
@@ -393,6 +403,7 @@ Pregunta: `cuál` (`u7`), `modo` (0 leer, 1 escribir) y `valor` (`s14`, solo al 
 | cuál | Qué | Valores |
 |---|---|---|
 | 0 | IDIOMA | 0 español, 1 English, 2 português |
+| 1 | AUDIO USB (GLO pág. 5) | 0 las 8 pistas, cada una en su canal; 1 la mezcla con los efectos en los canales 1-2. Solo en el firmware de 8 pistas por USB: en el otro contesta `FUERA` |
 
 Los ajustes del aparato se guardan aparte de los proyectos. Si volver a la V15 los borra, el idioma regresa a español. RELOJ y NOTAS Y CC son del proyecto y se cambian con `PERILLA` en GLO.
 
@@ -509,6 +520,36 @@ En v8 la canción trae el sonido del patrón `cur` (el que se veía al guardar).
 
 Las perillas de los motores nuevos (`META` tipo 2) y sus nombres (`META` tipo 1) salen del aparato; los motores nuevos tocan una nota a la vez. El banco TEXTURAS de SAMPLE quedó vacío (sus lugares, 48 a 95, dicen «NO HAY»); TUYOS no se movió.
 
+**v10, motores y SIDECHAIN (0.10 con #12, formato 10).** Cualquier motor puede ir en cualquier pista. La canción crece a 6852 bytes: después de `arp2` van `eng[8][16]` en 6723, el motor de cada lugar (su número en el catálogo; 255 = vacío), y `duck_src` en 6851, la pista que agacha a las demás (0..7; 255 = ninguna; de fábrica 0, el BOMBO). `model[t]` sigue siendo el lugar; el motor que suena es `eng[t][model[t]]`. Hasta la v9 el lugar decía el motor: es el mapa de fábrica, la tabla de v9 de arriba, y una v9 abre con él. En el proyecto viajan después de `arp2` (sin el relleno de la v9): cuántos lugares cambian contra el mapa de fábrica (1 byte), por cada uno `pista << 4 | lugar` y el motor (2 bytes), y `duck_src` (1 byte). El sonido de cada patrón crece a 305 bytes: en 273 van `arp[0..3][4]` y en 289 `arp2[0..3][4]`, el ARP de las pistas 1–4, y `arp_on` cubre las 8.
+
+**v11 y v12, envolvente, gate y TOCAR (0.11, formatos 11 y 12).** La v11 suma `env[8][4]` en 6852 y `gate[4]` en 6884 (canción de 6888 bytes; sonido de cada patrón de 337, con `env` en 305). La v12 suma `toca[8][4]` en 6888, TOCAR de DUB (EDIT subpágina 3): MODO, VELOCIDAD, PATRÓN, INVERSIÓN de cada pista. La canción crece a 6920 bytes y `toca` viaja justo después de `gate`; el sonido de cada patrón crece a 369 bytes, con `toca` en 337 (el mapa del registro `1` de 6.5 es de 47 bytes). Una v11 abre con TOCAR de fábrica (0, 40, 0, 0).
+
+**v13, los FX de cada blanca (0.11, formato 13).** La canción crece a 6936 bytes: `fxsel[16]` en 6920, el FX de performance de cada blanca, su número en el catálogo (0..15 los de siempre en su orden: REPITE 1/4, 1/8, 1/16 T, 1/32, STUTTER 16, BITS, GATE, REVERB, ECO DUB, BANDAS, AZAR, BARRIDO, SIN BAJOS, PHASER, SCATTER, FILL; 16 REPITE 1/2, 17 SIN AGUDOS). De fábrica la blanca i tiene el i. Viaja justo después de `toca`. El sonido de cada patrón no cambia (369 bytes). Una v12 abre con los 16 de siempre.
+
+TIPO de DUB (perilla 1) tiene desde la v12 nueve acordes en lugar de ocho: MENOR, MENOR 7, QUINTA + 7, MAYOR, CUARTAS, QUINTAS, MENOR ABIERTO, SUS4 y DE LA ESCALA (el acorde de tres notas de la ESCALA y la NOTA BASE de GLO sobre la nota que toca; en CROMÁTICA, menor). El acorde es `valor × 9 / 128`. Al abrir una v11 o anterior el aparato pasa cada valor al mismo acorde de ahora, `valor / 16 × 128 / 9 + 7`, en la canción, lo EDITADO, el sonido de cada patrón, los locks y la automatización de TIPO y los sonidos del proyecto; el banco de sonidos sube a la v5 con la misma cuenta. La app escribe la versión que leyó: si manda una v11 al aparato, la cuenta la hace él.
+
+El catálogo. El número no cambia nunca: va en los proyectos y en el banco v4 (sección 7). La familia es la de la pista donde vive de fábrica; ALGO recorre primero los de la familia de la pista (en su orden de v9, con SAMPLE al final) y después los de las demás, en el orden bombo, caja, metal, perc y sinte: 26 por pista.
+
+| # | Motor | Familia | # | Motor | Familia |
+|---|---|---|---|---|---|
+| 0 | BARRIDO | bombo | 15 | FM | sinte |
+| 1 | MEMBRANA | bombo | 16 | CUERDAS (salió → 23) | sinte |
+| 2 | IMPACTO | bombo | 17 | TEXTURA (salió → 23) | sinte |
+| 3 | CAJA | caja | 18 | DRON | sinte |
+| 4 | APLAUSO (salió → 6) | caja | 19 | DUB | sinte |
+| 5 | CAJA 909 | caja | 20 | RESONADOR | sinte |
+| 6 | PALMAS | caja | 21 | CUATRO | sinte |
+| 7 | GRANIZO | metal | 22 | PLIEGUE | sinte |
+| 8 | PLACA | metal (también en perc) | 23 | TABLA | sinte |
+| 9 | METÁLICO | metal | 24 | ÓXIDO | sinte |
+| 10 | GOTA | perc | 25 | ENJAMBRE | sinte |
+| 11 | CHATARRA | perc | 26 | FASE | sinte |
+| 12 | PARCHE | perc | 27 | ÓRGANO | sinte |
+| 13 | SH | sinte | 28 | SAMPLE | la de su pista |
+| 14 | ÁCIDO | sinte | | | |
+
+El papel lo pone el motor, no la pista: los de sinte tocan notas con NOTA en semitonos, sostienen la tecla y tienen ARP; SAMPLE toca notas en cualquier pista (en las 1–4 la nota es su AFINACIÓN); los demás son de golpe (NOTE REPEAT). La Estación saca esta tabla de `fg_box.c` con `estacion/tools/gen-meta.mjs`.
+
 **v7, modelos.** MUESTRA desaparece y se suma SAMPLE:
 
 | Pista | Modelos en v7 |
@@ -565,7 +606,7 @@ Registro de paso:
 | 1 | probabilidad 0..100 (si 4) |
 | 1 | ratchet 1..4 (si 8) |
 | 1 | micro, con signo −8..7 (si 16) |
-| 2 + n | locks (si 32): máscara de 12 bits (2 bytes, little endian) y un byte por cada lock prendido. Locks 0..7 son las perillas del motor (en sintes, el 0 es la NOTA relativa: 64 = sin mover); 8..11 son VOLUMEN, PANEO, DELAY y REVERB |
+| 2 + n | locks (si 32): máscara de 12 bits (2 bytes, little endian) y un byte por cada lock prendido. Locks 0..7 son las perillas del motor (en sintes, el 0 es la NOTA relativa: 64 = sin mover); 8..11 son VOLUMEN, PANEO, DELAY y REVERB. v12: con DUB, el lock 7 (NIVEL, que no se lockea con perilla) puede ser TOCAR del paso: con el bit 128 prendido es `128 + MODO × 8 + INVERSIÓN`, y un 7 en cualquiera de los dos es «el de la pista». Un lock 7 de 128 o más no es NIVEL con ningún motor |
 | 1 + n | automatización (si 64): máscara de 8 bits y un byte por perilla grabada (como mucho 2) |
 
 Lo que no viene en el registro vale:
@@ -605,6 +646,12 @@ El sonido de un patrón (273 bytes):
 | 240 | 16 | `arp[4][4]` | ARP pág. 1 de los sintes (pistas 4..7) |
 | 256 | 16 | `arp2[4][4]` | ARP pág. 2 de los sintes |
 | 272 | 1 | `arp_on` | bit `t`: el ARP de la pista `t` prendido (solo 4..7) |
+| 273 | 16 | `arp[0..3][4]` | v10: ARP pág. 1 de las pistas 1–4 (y `arp_on` cubre las 8) |
+| 289 | 16 | `arp2[0..3][4]` | v10: ARP pág. 2 de las pistas 1–4 |
+| 305 | 32 | `env[8][4]` | v11: EDIT pág. 3, la envolvente |
+| 337 | 32 | `toca[8][4]` | v12: EDIT pág. 4 de DUB, TOCAR |
+
+El tamaño y el mapa del registro `1` cambian con la versión: 273 bytes y mapa de 35 hasta la v9, 305 y 39 en la v10, 337 y 43 en la v11, 369 y 47 en la v12.
 
 Un proyecto de la 0.9 (v7 o antes) se abre con su único sonido en los 16 patrones, y los patrones con pasos quedan con sonido propio.
 
@@ -698,10 +745,10 @@ Lo usa `espejo/index.html` y sigue igual. La app lo recibe con `ESCUCHA` bit 0, 
 **Tipo 1, `GOLPE`:**
 
 ```
-F0 7D 46 47 01 pista modelo fuerza p0..p7 F7
+F0 7D 46 47 01 pista modelo fuerza p0..p7 dibujo F7
 ```
 
-Llega cada golpe, en cuanto suena.
+Llega cada golpe, en cuanto suena. Desde la 0.11 (rev. 10) el motor puede ser de otra pista, así que el golpe dice con qué se dibuja: `dibujo` es 0..3 el de esa percusión (bombo, caja, metal, perc) o 4 sinte, y `modelo` es el lugar del motor en la pista donde vive de fábrica (6.2, v10). Mide 18 bytes de `F0` a `F7`; antes, 17 y sin `dibujo` (el dibujo era el de la pista). Quien lea solo los primeros 11 bytes de datos no se rompe.
 
 **Tipo 2, `ESTADO`:**
 
@@ -768,6 +815,10 @@ Con ranuras de 8 KB caben unos 5 500 bytes de pasos por encima del proyecto vac�
   - Traslados: comparten memoria con el guardado del aparato (el autoguardado espera; guardar o abrir en el aparato cancela el traslado).
   - TUYOS: sectores seguidos, `NO_CABE` con el hueco seguido más grande, revisión del formato al abrir, índice como registro.
   - Mapa de la flash decidido (sección 10) y la mudanza desde 0.8.
+- 1, revisión 12 (14-dic-2026), firmware 0.11 con los FX de performance nuevos: formato 13 (`fxsel[16]` en la canción, en 6920; canción de 6936 bytes). FX subpágina 4, LUGARES, es del aparato: `PERILLA` no la acepta. INFO dice formato 13.
+- 1, revisión 11 (13-dic-2026), firmware 0.11 con TOCAR de DUB: formato 12 (`toca[8][4]` en la canción, en 6888, y en el sonido de cada patrón, en 337; canción de 6920 y sonido de 369 bytes). `PERILLA` y `META` aceptan EDIT subpágina 3 (TOCAR, solo con DUB). TIPO de DUB pasa a 9 acordes (DE LA ESCALA) y una v11 se convierte al abrir. El lock 7 con el bit 128 es MODO e INVERSIÓN del paso.
+- 1, revisión 10 (10-dic-2026), firmware 0.11 con #12 (cualquier motor en cualquier pista; formato 10 en 6.2): `PERILLA` de ALGO recibe el número del motor en el catálogo, le busca lugar como ALGO y contesta además el lugar, o `NO_CABE` si la pista está llena. `META` tipo 1 manda los 16 lugares con el número de motor antes de cada nombre, y el tipo 4 acepta cualquier lugar con motor. `PERILLA` GLO subpágina 3: SIDECHAIN. La página ARP depende del motor (NOTE REPEAT en los de golpe), en las 8 pistas. El golpe del espejo trae al final con qué se dibuja.
+- 1, revisión 9 (9-dic-2026), firmware 0.11: formato 11 (la canción crece a 6888 bytes: después de `duck_src` van `env[8][4]` en 6852 y `gate[4]` en 6884, y viajan en el proyecto justo después de la fuente del SIDECHAIN; el sonido de cada patrón crece a 337 bytes con `env` en 305). `PERILLA` acepta la subpágina 2 en EDIT y FX. Una v10 abre con la envolvente y el gate de fábrica.
 - 1, revisión 8 (2-nov-2026), firmware 0.10 con los motores nuevos: formato 9 (16 motores por pista; tabla en 6.2), `META` tipo 1 por lugar con los que salieron vacíos, `PERILLA` de ALGO acepta el lugar y cambia uno que salió por su reemplazo. El banco TEXTURAS quedó vacío.
 - 1, revisión 7 (1-nov-2026), firmware 0.10, a pedido de Cris: el sonido es de cada patrón (formato 8, sección 6.5); `PERILLA` cambia el del patrón que suena y cambiar de patrón avisa con `CAMBIO` bit 0. ARP: MODO 0 = NO (prende y apaga el arpegiador) y subpágina 1 con LARGO, REPETIR, PROBABILIDAD y ACENTO (`arp2`, al final de la canción).
 - 1, revisión 6 (30-oct-2026), a pedido de Cris: SOSTENER sostiene notas también sin arpegiador (el HOLD). No hay comando nuevo: es `PERILLA` página 7 perilla 3, y avisa con `CAMBIO` bit 0.

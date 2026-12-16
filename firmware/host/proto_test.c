@@ -86,7 +86,7 @@ int main(void)
     unsigned pv = a7(), fv = a7(), np = a7(), nt = a7(), ns = a7(), sl = a7(); uint32_t ss = a21(); unsigned nb = a7(), tr = a14(); uint32_t zt = a21(), zf = a21(); unsigned lg = a7(), cnt = a14(), fl = a7();
     uint8_t v[64]; unsigned vn = apack(v, 63); v[vn] = 0;
     printf("INFO: protocolo %u, formato %u, %u patrones, %u pistas, %u pasos, %u ranuras de %u B, banco %u, trozo %u, TUYOS %u (%u libres), idioma %u, contador %u, banderas %u, «%s»\n", pv, fv, np, nt, ns, sl, ss, nb, tr, zt, zf, lg, cnt, fl, v);
-    OK(pv == 1 && fv == 9 && np == 16 && nt == 8 && ns == 32 && sl == 16 && ss == 8180 && tr == 512 && !strcmp((char *)v, "FNTSMG-1 0.10"), "INFO");
+    OK(pv == 1 && fv == 13 && np == 16 && nt == 8 && ns == 32 && sl == 16 && ss == 8180 && tr == 512 && !strcmp((char *)v, "FNTSMG-1 0.10"), "INFO");
     /* META */
     qbegin(0x13, 2); q7(0); OK(ask() == 0, "META pistas"); vn = apack(BIG, 600); printf("pistas: "); for (unsigned i = 0; i < vn; i++) putchar(BIG[i] ? BIG[i] : '|'); printf("\n");
     qbegin(0x13, 3); q7(1); q7(0); OK(ask() == 0, "META modelos"); vn = apack(BIG, 600); printf("modelos del bombo (%u): ", BIG[0]); for (unsigned i = 1; i < vn; i++) putchar(BIG[i] ? BIG[i] : '|'); printf("\n");
@@ -114,7 +114,7 @@ int main(void)
     OK(!echo, "la app no recibe aviso de su propio cambio (contador %u)", c1);
     qbegin(0x30, 13); q7(0); q7(1); q7(0); q7(0); qs14(400); ask(); OK(as14() == 127, "PERILLA se acota a 127");
     qbegin(0x31, 14); q7(0); q7(1); q7(0); OK(ask() == 0, "PERILLAS"); printf("ENV del bombo: %d %d %d %d\n", as14(), as14(), as14(), as14());
-    qbegin(0x30, 15); q7(0); q7(0); q7(0); q7(4); qs14(2); ask(); OK(B.s.model[0] == 2, "PERILLA ALGO -> SAMPLE");
+    qbegin(0x30, 15); q7(0); q7(0); q7(0); q7(4); qs14(28); ask(); OK(B.s.model[0] == 2 && as14() == 28, "PERILLA ALGO (rev. 10: número de motor) -> SAMPLE en su lugar 2");
     /* proyecto: leer, cambiar en la caja, volver a escribir lo leído */
     uint32_t pl = read_obj(0, 0, BIG); printf("proyecto leído: %u bytes\n", pl);
     static uint8_t keep[20000]; memcpy(keep, BIG, pl);

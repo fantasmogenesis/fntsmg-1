@@ -12,7 +12,9 @@ static uint8_t OUT[(VW / 8) * VW], P[8];
 __attribute__((export_name("e_init"))) int e_init(int seed) { if (fg_vis_size(VW, VW, HIST) > sizeof MEM) return 0; fg_vis_init(&V, MEM, VW, VW, HIST, (uint32_t)seed); return VW; }
 __attribute__((export_name("e_params"))) uint8_t *e_params(void) { return P; }
 __attribute__((export_name("e_out"))) uint8_t *e_out(void) { return OUT; }
-__attribute__((export_name("e_hit"))) void e_hit(int t, int m, int vel) { fg_vis_hit(&V, (unsigned)t, (unsigned)m, (unsigned)vel, P, UI.now_ms); }
+/* e_hitk: el golpe con su dibujo (k: 0..3 el de esa percusión, 4 sinte; el motor puede ser de otra pista). e_hit: el de la pista */
+__attribute__((export_name("e_hitk"))) void e_hitk(int t, int k, int m, int vel) { fg_vis_hit(&V, (unsigned)t, (unsigned)k, (unsigned)m, (unsigned)vel, P, UI.now_ms); }
+__attribute__((export_name("e_hit"))) void e_hit(int t, int m, int vel) { e_hitk(t, t < 4 ? t : 4, m, vel); }
 __attribute__((export_name("e_level"))) void e_level(int t, int peak) { fg_vis_level(&V, (unsigned)t, peak); }
 __attribute__((export_name("e_mix"))) void e_mix(int t, int i, int v) { UI.mix[t & 7][i & 3] = (uint8_t)v; }
 __attribute__((export_name("e_state"))) void e_state(int view, int bpm, int sel, int cur, int queued, int used, int mute, int solo, int pend, int has_pend, int perf)

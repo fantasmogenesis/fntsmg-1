@@ -141,19 +141,26 @@ void fg_perc_init(fg_perc_t *s)
 {
     fg_zero(s, sizeof *s);
     fg_copy(s->p, DEF, sizeof DEF);
-    s->d[0].seed = 0xd201u; s->d[1].seed = 0xd202u; s->v[0].seed = 0x70c1u; s->v[1].seed = 0x70c2u;
+    s->d[0].seed = 0xd201u; s->d[1].seed = 0xd202u;
 }
 void fg_perc_param(fg_perc_t *s, unsigned model, unsigned i, unsigned v)
 {
     if (model < FGP_MODELS && i < FGP_NP) s->p[model][i] = (uint8_t)(v > 127u ? 127u : v);
 }
-void fg_perc_model(fg_perc_t *s, unsigned model) { if (model < FGP_MODELS) s->model = (uint8_t)model; }
+void fg_perc_model(fg_perc_t *s, unsigned model)
+{
+    if (model >= FGP_MODELS || model == s->model) return;
+    s->model = (uint8_t)model;
+    fg_zero(s->v, sizeof s->v);                          /* (el más grande de la unión) */
+    if (model == FGP_GOTA) { s->d[0].seed = 0xd201u; s->d[1].seed = 0xd202u; }
+    else if (model == FGP_CHATARRA) { s->v[0].seed = 0x70c1u; s->v[1].seed = 0x70c2u; }
+}
 void fg_perc_trig(fg_perc_t *s, unsigned vel, const uint8_t *ov, unsigned mask)
 {
     uint8_t p[FGP_NP];
     fg_apply_locks(p, s->p[s->model], ov, mask, FGP_NP);
     unsigned o = s->cur;
-    s->d[o].kill = FG_DECAY[2]; s->v[o].kill = FG_DECAY[2]; s->sm[o].kill = FG_DECAY[2];
+    if (s->model == FGP_SAMPLE) s->sm[o].kill = FG_DECAY[2]; else if (s->model == FGP_GOTA) s->d[o].kill = FG_DECAY[2]; else s->v[o].kill = FG_DECAY[2];
     s->cur ^= 1u;
     if (s->model == FGP_SAMPLE) fg_sampv_trig(&s->sm[s->cur], p, vel, 0, 0);
     else if (s->model == FGP_GOTA) drop_trig(&s->d[s->cur], p, vel);
@@ -163,7 +170,11 @@ void fg_perc_render(fg_perc_t *s, int32_t *out, unsigned n)
 {
     int32_t tmp[FG_BLOCK];
     fg_zero(tmp, n * sizeof *tmp);
-    for (int k = 0; k < 2; k++) { drop_render(&s->d[k], tmp, n); scrap_render(&s->v[k], tmp, n); fg_sampv_render(&s->sm[k], tmp, n); }
+    for (int k = 0; k < 2; k++) {
+        if (s->model == FGP_SAMPLE) fg_sampv_render(&s->sm[k], tmp, n);
+        else if (s->model == FGP_GOTA) drop_render(&s->d[k], tmp, n);
+        else scrap_render(&s->v[k], tmp, n);
+    }
     int32_t pk = 0;
     for (unsigned i = 0; i < n; i++) { int32_t v = tmp[i]; out[i] += v; if (v < 0) v = -v; if (v > pk) pk = v; }
     s->peak = pk;

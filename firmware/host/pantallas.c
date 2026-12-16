@@ -154,7 +154,7 @@ int main(int argc, char **argv)
         unsigned m0 = B.s.model[t];
         for (unsigned k = 0; k < 20; k++) {
             if (k) { enc(FE_ALGO, 1); run(100); if (B.s.model[t] == m0) break; }
-            char p[96]; snprintf(p, sizeof p, "%s · %s", t < 4 ? TRN[t] : "SINTE", fbx_model_name(t, B.s.model[t]) + 1);
+            char p[96]; snprintf(p, sizeof p, "%s · %s", t < 4 ? TRN[t] : "SINTE", fbx_model_name(&B, t, B.s.model[t]) + 1);
             at("Motores", p); run(120); snap("ALGO: elige el motor"); run(1500);
             for (unsigned sub = 0; sub < 2; sub++) {
                 if (B.page != PG_EDIT || B.pn != sub) { tap(FB_EDIT); run(100); }

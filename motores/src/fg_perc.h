@@ -38,9 +38,11 @@ typedef struct {
 typedef struct {
     uint8_t model, cur;
     uint8_t p[FGP_MODELS][FGP_NP];
-    fgp_drop_t d[2];
-    fgp_voice_t v[2];
-    fg_sampv_t sm[2];
+    union {                              /* (suena un modelo a la vez: sus voces comparten lugar; cambiar de modelo lo reinicia) */
+        fgp_drop_t d[2];
+        fgp_voice_t v[2];
+        fg_sampv_t sm[2];
+    };
     int32_t peak;
 } fg_perc_t;
 

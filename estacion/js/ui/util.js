@@ -1,5 +1,8 @@
 // Piezas chicas de la interfaz: crear nodos, íconos SVG, la perilla, avisos y preguntas.
 import { t } from '../i18n.js';
+import ICONOS from '../iconos.js';
+import { MOTORES } from '../meta.js';
+import { tipoForma, curva, puntos } from '../formas.js';
 
 export function h(tag, at = {}, ...hijos) {
   const [n, ...cls] = tag.split('.');
@@ -17,6 +20,14 @@ export function h(tag, at = {}, ...hijos) {
   return e;
 }
 export const $ = (s, r = document) => r.querySelector(s);
+
+/* el ícono de un motor: los mismos píxeles que en el aparato (motores/tools/iconos.txt). Siempre a 16, 32 o 48 px, para
+   que cada píxel siga siendo un cuadro */
+export function iconoMotor(id, px = 16) {
+  const d = ICONOS[MOTORES[id]?.nombre];
+  if (!d) return null;
+  return h('svg.im', { viewBox: '0 0 16 16', width: px, height: px, 'shape-rendering': 'crispEdges', 'aria-hidden': 'true' }, h('path', { d }));
+}
 
 const P = {
   secuencia: 'M3 6h18M3 12h18M3 18h18M8 3v18M16 3v18', sonido: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 12l4-4',
@@ -37,85 +48,84 @@ export function icono(n, cls = 'i') {
   return s;
 }
 
-/* ---- la perilla: arrastre vertical (o rueda, o flechas), doble clic la regresa ---- */
-const ARC = 270, R0 = -135;
-const polar = (a, r = 22) => [28 + r * Math.sin(a * Math.PI / 180), 28 - r * Math.cos(a * Math.PI / 180)];
-function arco(a0, a1, r = 22) { const [x0, y0] = polar(a0, r), [x1, y1] = polar(a1, r); return `M${x0} ${y0}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`; }
-
-/* tres maneras de dibujar la misma perilla (Cris elige): anillo (girar arrastrando), barra (deslizar de lado a lado, como
-   los parámetros de Ableton) y columna (un fader chico, como la mezcla). Todas se arrastran, ruedan y responden a flechas. */
-export const ESTILOS = ['anillo', 'barra', 'columna'];
-export const estiloPerilla = () => { try { const v = JSON.parse(localStorage.getItem('estacion.perilla')); return ESTILOS.includes(v) ? v : 'anillo'; } catch (e) { return 'anillo'; } };
-
-export function perilla({ nombre = '', min = 0, max = 127, valor = 0, color = 'var(--ink)', fmt = String, estado = 'base', base = null, alCambiar, alSoltar, alQuitar, desactivada = false, estilo = estiloPerilla() }) {
-  const nm = h('span.nm', {}, nombre), vl = h('span.vl');
+/* ---- la perilla: rótulo, valor y barra. Se desliza de lado (o rueda, o flechas); con el dedo, moverse hacia arriba o
+   abajo hace scroll de la página y no toca el valor. «num» es el número de la perilla en el aparato (1–4). ---- */
+export function perilla({ nombre = '', min = 0, max = 127, valor = 0, color = 'var(--ink)', fmt = String, estado = 'base', base = null, num = 0, alCambiar, alSoltar, alQuitar, desactivada = false, forma = false }) {
+  const nm = h('span.nm'), tx = document.createTextNode(nombre), vl = h('span.vl');
+  if (num) nm.append(h('i', {}, num));
+  nm.append(tx);
   const k = { v: valor, min, max, fmt, estado, base };
   const frac = v => (v - k.min) / ((k.max - k.min) || 1);
-  let el, dibujo;
-  if (estilo === 'anillo') {
-    const pista = h('path', { d: arco(R0, R0 + ARC), fill: 'none', stroke: 'var(--rule)', 'stroke-width': 5, 'stroke-linecap': 'round' });
-    const ar = h('path.ar', { fill: 'none', stroke: color, 'stroke-width': 5, 'stroke-linecap': 'round', style: { color } });
-    const marca = h('circle', { r: 2.5, fill: 'var(--ink-3)' });
-    const aguja = h('line', { x1: 28, y1: 28, stroke: 'var(--ink)', 'stroke-width': 2.5, 'stroke-linecap': 'round' });
-    el = h('div.kn.anillo', {}, h('svg', { viewBox: '0 0 56 56' }, pista, ar, marca, aguja), nm, vl);
-    dibujo = () => {
-      const f = frac(k.v), a = R0 + ARC * f;
-      ar.setAttribute('d', f > 0.004 ? arco(R0, a) : '');
-      ar.setAttribute('stroke', k.estado === 'base' ? 'var(--ink-3)' : color);
-      const [x, y] = polar(a, 16); aguja.setAttribute('x2', x); aguja.setAttribute('y2', y);
-      if (k.base != null && k.estado === 'lock') { const [bx, by] = polar(R0 + ARC * frac(k.base), 28); marca.setAttribute('cx', bx); marca.setAttribute('cy', by); marca.style.display = ''; } else marca.style.display = 'none';
-    };
-  } else {
-    const lleno = h('i.lleno'), marca = h('i.marca'), pista = h('span.pista', {}, lleno, marca);
-    el = estilo === 'barra' ? h('div.kn.barra', {}, h('span.cab', {}, nm, vl), pista) : h('div.kn.columna', {}, pista, nm, vl);
-    dibujo = () => {
-      const f = frac(k.v) * 100;
-      lleno.style.background = k.estado === 'base' ? 'var(--ink-3)' : color;
-      if (estilo === 'barra') lleno.style.width = f + '%'; else lleno.style.height = f + '%';
-      if (k.base != null && k.estado === 'lock') { marca.style.display = ''; marca.style[estilo === 'barra' ? 'left' : 'bottom'] = frac(k.base) * 100 + '%'; } else marca.style.display = 'none';
-    };
-  }
+  const lleno = h('i.lleno'), marca = h('i.marca'), pista = h('span.pista', {}, lleno, marca);
+  /* forma: si la perilla tiene forma (CAÍDA, ONDA, FILTRO…), la barra se vuelve su curva, como en el aparato */
+  const tipo = forma ? tipoForma(nombre) : null, linea = tipo ? h('polyline') : null;
+  if (tipo) pista.append(h('svg.forma', { viewBox: '0 0 160 44', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, h('line', { x1: 0, y1: 43.5, x2: 160, y2: 43.5 }), linea));
+  const el = h('div.kn.barra', {}, h('span.cab', {}, nm, vl), pista);
   el.tabIndex = desactivada ? -1 : 0;
   el.setAttribute('role', 'slider'); el.setAttribute('aria-label', nombre); el.setAttribute('aria-valuemin', min); el.setAttribute('aria-valuemax', max);
   k.el = el;
   k.pintar = () => {
-    dibujo();
+    lleno.style.background = k.estado === 'base' ? 'var(--ink-3)' : color;
+    lleno.style.width = frac(k.v) * 100 + '%';
+    if (k.base != null && k.estado === 'lock') { marca.style.display = ''; marca.style.left = frac(k.base) * 100 + '%'; } else marca.style.display = 'none';
     vl.textContent = k.fmt(k.v);
+    if (tipo) { const f = curva(tipo, frac(k.v), vl.textContent); el.classList.toggle('forma', !!f); if (f) linea.setAttribute('points', puntos(f, 160, 44)); }
     el.classList.toggle('base', k.estado === 'base'); el.classList.toggle('lock', k.estado === 'lock'); el.classList.toggle('valor', k.estado === 'valor');
     el.classList.toggle('muerta', desactivada);
     el.setAttribute('aria-valuenow', k.v); el.setAttribute('aria-valuetext', vl.textContent);
   };
   k.poner = (v, estado = k.estado, base = k.base) => { k.v = v; k.estado = estado; k.base = base; k.pintar(); };
-  k.nombre = s => { nm.textContent = s; el.setAttribute('aria-label', s); };
+  k.nombre = s => { tx.textContent = s; el.setAttribute('aria-label', s); };
   k.pintar();
   if (desactivada) return k;
   const mover = v => { v = Math.max(k.min, Math.min(k.max, Math.round(v))); if (v === k.v && k.estado !== 'base') return; k.v = v; if (k.estado === 'base' && alQuitar) k.estado = 'lock'; k.pintar(); alCambiar?.(v); };
-  /* anillo: relativo (arrastrar hacia arriba o a la derecha sube); la distancia para todo el recorrido depende de cuántos
-     valores tiene, así VELOCIDAD (3 valores) no pide 180 px. Barra y columna: el valor está donde está el dedo. */
-  let x0 = 0, y0 = 0, v0 = 0, acc = 0, id = null;
-  const absoluto = e => { const r = el.querySelector('.pista').getBoundingClientRect(); return k.min + (k.max - k.min) * (estilo === 'barra' ? (e.clientX - r.left) / r.width : (r.bottom - e.clientY) / r.height); };
-  el.addEventListener('pointerdown', e => {
-    if (e.button) return;
-    id = e.pointerId; el.setPointerCapture(id); x0 = e.clientX; y0 = e.clientY; v0 = k.v; acc = 0; el.classList.add('mueve'); e.preventDefault(); el.focus({ preventScroll: true });
-    if (estilo !== 'anillo' && e.target.closest('.pista')) mover(absoluto(e));
-  });
-  el.addEventListener('pointermove', e => {
-    if (e.pointerId !== id) return;
-    const rango = k.max - k.min;
-    if (estilo === 'anillo') { const px = Math.max(48, Math.min(200, rango * 1.6)) * (e.shiftKey ? 4 : 1); mover(v0 + ((y0 - e.clientY) + (e.clientX - x0)) * rango / px); }
-    else mover(absoluto(e));
-  });
-  const fin = e => { if (e.pointerId !== id) return; id = null; el.classList.remove('mueve'); alSoltar?.(k.v); };
-  el.addEventListener('pointerup', fin); el.addEventListener('pointercancel', fin);
+  const absoluto = e => { const r = pista.getBoundingClientRect(); return k.min + (k.max - k.min) * (e.clientX - r.left) / r.width; };
+  deslizar(el, pista, { poner: e => mover(absoluto(e)), soltar: () => alSoltar?.(k.v) });
+  let acc = 0;
   el.addEventListener('wheel', e => { e.preventDefault(); acc += e.deltaY - e.deltaX; const st = Math.trunc(acc / 24); if (st) { acc -= st * 24; mover(k.v - st); clearTimeout(k.wt); k.wt = setTimeout(() => alSoltar?.(k.v), 250); } }, { passive: false });
   el.addEventListener('keydown', e => {
     const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
     if (d) { e.preventDefault(); mover(k.v + d * (e.shiftKey ? 10 : 1)); alSoltar?.(k.v); }
     if ((e.key === 'Delete' || e.key === 'Backspace') && alQuitar) { e.preventDefault(); alQuitar(); }
   });
-  el.addEventListener('dblclick', () => alQuitar?.());
-  el.addEventListener('contextmenu', e => { if (alQuitar) { e.preventDefault(); alQuitar(); } });
   return k;
+}
+
+/* arrastrar de lado sobre una caja: con ratón o lápiz responde al instante; con el dedo, hasta que el movimiento es de
+   lado (si es hacia arriba o abajo, es scroll). Un toque corto sobre la barra pone el valor ahí. */
+export function deslizar(el, pista, { poner, soltar }) {
+  let id = null, x0 = 0, y0 = 0, va = false, enPista = false;
+  const empieza = () => { va = true; el.classList.add('mueve'); };
+  el.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY; va = false;
+    const r = pista.getBoundingClientRect(); enPista = e.clientY >= r.top - 12 && e.clientY <= r.bottom + 12;
+    el.setPointerCapture(id); el.focus({ preventScroll: true });
+    if (e.pointerType !== 'touch') { e.preventDefault(); empieza(); if (enPista) poner(e); }
+  });
+  el.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    if (!va) { const dx = Math.abs(e.clientX - x0); if (dx < 8 || dx <= Math.abs(e.clientY - y0)) return; empieza(); }
+    poner(e);
+  });
+  const fin = e => {
+    if (e.pointerId !== id) return;
+    if (e.type === 'pointerup' && !va && enPista && Math.abs(e.clientX - x0) < 8 && Math.abs(e.clientY - y0) < 8) { va = true; poner(e); }
+    id = null; el.classList.remove('mueve'); if (va) soltar?.();
+  };
+  el.addEventListener('pointerup', fin); el.addEventListener('pointercancel', fin);
+}
+
+/* la cabeza de una sección, como la de la Secuencia: qué es, en qué estás, y a la derecha sus mandos */
+export function cabeza(titulo, sub, ...mandos) {
+  const m = mandos.filter(Boolean);
+  return h('div.sq-top', {}, h('h1', {}, titulo, sub ? h('small', {}, sub) : null), m.length ? h('div.sq-mando', {}, ...m) : null);
+}
+/* las 8 pistas como en la mezcla del aparato: número grande, nombre chico, la elegida invertida */
+export function selectorPistas(nombres, sel, mute, solo, alElegir, motores = []) {
+  return h('div.sq-pistas', { role: 'group' }, ...nombres.map((n, i) => h('button' + (solo >> i & 1 ? '.solo' : (mute >> i & 1) || solo ? '.callada' : ''),
+    { type: 'button', 'data-t': i, 'aria-pressed': i === sel, 'aria-label': n, onclick: () => alElegir(i) }, h('b', {}, i + 1),
+    h('span', {}, motores[i] != null ? iconoMotor(motores[i]) : null, n))));
 }
 
 /* ---- avisos que se van solos ---- */
@@ -158,5 +168,4 @@ export function bajarArchivo(nombre, datos, tipo = 'application/octet-stream') {
   const a = h('a', { href: u, download: nombre }); document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 4000);
 }
-export const KCOL = i => `var(--k${i})`;
 export const kb = n => n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';

@@ -70,15 +70,15 @@ async function cargar() {
 function enviarEstado() {
   ex.e_state(soloVis ? 0 : ui.view, ui.bpm, ui.sel, ui.cur, ui.queued, ui.used, ui.mute, ui.solo, ui.pend, ui.has_pend, ui.perf);
 }
-function golpe(t, m, vel, p) {
+function golpe(t, m, vel, p, k = t < 4 ? t : 4) {
   new Uint8Array(mem.buffer, ex.e_params(), 8).set(p);
-  ex.e_hit(t, m, vel);
+  if (ex.e_hitk) ex.e_hitk(t, k, m, vel); else ex.e_hit(t, m, vel);
 }
-/* F0 7D 46 47 tipo …: 1 golpe (pista, modelo, fuerza, 8 perillas), 2 estado (ver fg_box_mirror en el firmware) */
+/* F0 7D 46 47 tipo …: 1 golpe (pista, modelo, fuerza, 8 perillas y, desde 0.11, el dibujo), 2 estado (ver fg_box_mirror en el firmware) */
 function sysex(d) {
   if (d.length < 6 || d[0] !== 0xF0 || d[1] !== 0x7D || d[2] !== 0x46 || d[3] !== 0x47) return;
   const ty = d[4], a = d.subarray(5);
-  if (ty === 1 && a.length >= 11) { golpe(a[0], a[1], a[2], a.subarray(3, 11)); if (!out) return; }
+  if (ty === 1 && a.length >= 11) { golpe(a[0], a[1], a[2], a.subarray(3, 11), a.length >= 13 ? a[11] : undefined); if (!out) return; }
   if (ty === 2 && a.length >= 59) {
     Object.assign(ui, { view: a[0], bpm: a[1] << 7 | a[2], sel: a[3], cur: a[4], queued: a[5] === 127 ? 255 : a[5], used: a[6] << 14 | a[7] << 7 | a[8],
       mute: a[9] << 7 | a[10], solo: a[11] << 7 | a[12], pend: a[13] << 7 | a[14], has_pend: a[15], perf: a[16] << 14 | a[17] << 7 | a[18] });

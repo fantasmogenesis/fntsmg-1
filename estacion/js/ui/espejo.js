@@ -18,7 +18,8 @@ export async function cargarEspejo() {
     ex = instance.exports; mem = ex.memory;
     ex._initialize?.(); ex.e_init(12345);
   } catch (e) { console.warn('espejo sin wasm', e); ex = null; }
-  on('golpe', d => { if (ex && d.length >= 11) golpe(d[0], d[1], d[2], d.subarray(3, 11)); });
+  /* (0.11) al final, con qué se dibuja: el motor puede ser de otra pista; un firmware de antes no lo trae y es el de la pista */
+  on('golpe', d => { if (ex && d.length >= 11) golpe(d[0], d[1], d[2], d.subarray(3, 11), d.length >= 12 ? d[11] : Math.min(d[0], 4)); });
   on('espejo', d => {
     if (!ex) return;
     Object.assign(ui, { view: 0, bpm: d[1] << 7 | d[2], sel: d[3], cur: d[4], queued: d[5] === 127 ? 255 : d[5], used: d[6] << 14 | d[7] << 7 | d[8],
@@ -28,7 +29,7 @@ export async function cargarEspejo() {
   });
   requestAnimationFrame(cuadro);
 }
-function golpe(t, m, vel, p) { new Uint8Array(mem.buffer, ex.e_params(), 8).set(p); ex.e_hit(t, m, vel); }
+function golpe(t, m, vel, p, k) { new Uint8Array(mem.buffer, ex.e_params(), 8).set(p); if (ex.e_hitk) ex.e_hitk(t, k, m, vel); else ex.e_hit(t, m, vel); }
 export function paleta(n) { if (PALETAS[n]) pal = PALETAS[n]; }
 
 /* un lienzo que muestra el espejo; devuelve con qué quitarlo */

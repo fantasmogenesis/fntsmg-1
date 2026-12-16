@@ -1,10 +1,10 @@
 // Samples: arrastras audio, lo recortas, eliges tasa y normalizado, y la Estación lo convierte aquí mismo al formato
 // del aparato (mono, ADPCM IMA en bloques de 64, como gen_samples.py). El medidor cuenta en sectores de 4 KB, que es
 // como el FM-1 aparta la zona. Se manda parado (la flash solo se escribe sin tocar) y se guarda una copia en la compu.
-import { h, icono, aviso, explicar, preguntar, bajarArchivo, kb } from './util.js';
+import { h, icono, aviso, explicar, preguntar, bajarArchivo, kb, cabeza } from './util.js';
 import { t, cuenta } from '../i18n.js';
-import { E, on, conProtocolo, asegurarParado, refrescarSamples, perilla as mandar, OBJ } from '../estado.js';
-import { meta, SAMPLE_M } from '../meta.js';
+import { E, on, conProtocolo, asegurarParado, refrescarSamples, perilla as mandar, algo, OBJ } from '../estado.js';
+import { meta, E_SAMPLE } from '../meta.js';
 import { PAG } from '../proto.js';
 import { Esc } from '../proto.js';
 import { codificar, decodificar, bytesPara } from '../adpcm.js';
@@ -18,7 +18,7 @@ let fab = null, elegidas = new Set(), fabProg = 0;
 const audio = () => (ac ||= new (globalThis.AudioContext || globalThis.webkitAudioContext)());
 
 export function montar(el) {
-  raiz = el;
+  raiz = el; el.classList.add('fw');
   const offs = [on('samples', leerLista), on('conexion', () => { lista = null; leerLista(); })];
   leerLista();
   return () => offs.forEach(f => f());
@@ -144,16 +144,16 @@ function wav(y, rate) {
 }
 
 /* ---- pantalla ---- */
+const dato = (rotulo, valor, mal) => h('div.dato' + (mal ? '.mal' : ''), {}, h('small', {}, rotulo), h('b', {}, valor));
 function dibujar() {
   if (!raiz) return;
   raiz.replaceChildren();
   const pend = items.reduce((a, it) => a + sectores(bytesDe(it)), 0) + pendFab(), usado = usadoAparato(), Z = zona(), libre = Z - usado - pend;
-  const med = h('div', { style: { display: 'grid', gap: '6px' } },
+  const med = h('div.pg', { style: { gap: '6px' } },
+    h('div.datos', {}, dato(t('smp.enAparato'), kb(usado)), dato(t('smp.porMandar'), kb(pend)), dato(t('smp.libre'), libre < 0 ? '−' + kb(-libre) : kb(libre), libre < 0)),
     h('div.medidor', { role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': Z, 'aria-valuenow': usado + pend, 'aria-label': t('smp.espacio') },
-      h('i', { style: { width: (usado * 100 / Z) + '%', background: 'var(--ink)' } }), h('i', { style: { width: (Math.min(pend, Z - usado) * 100 / Z) + '%', background: libre < 0 ? 'var(--rec)' : 'var(--cobalt)' } })),
-    h('div.fila.chico', { style: { justifyContent: 'space-between' } },
-      h('span', {}, h('b', {}, t('smp.enAparato')), ' ', kb(usado)), h('span', { style: { color: 'var(--cobalt)' } }, h('b', {}, t('smp.porMandar')), ' ', kb(pend)),
-      h('span', { style: { color: libre < 0 ? 'var(--rec)' : '' } }, h('b', {}, t('smp.libre')), ' ', libre < 0 ? '−' + kb(-libre) : kb(libre), ' · ', t('smp.segundos', { s: (Math.max(0, libre) / 36 * 64 / 44100).toFixed(1) }))));
+      h('i', { style: { width: (usado * 100 / Z) + '%', background: 'var(--ink)' } }), h('i', { style: { width: (Math.min(pend, Z - usado) * 100 / Z) + '%', background: libre < 0 ? 'var(--rec)' : 'var(--ink-2)' } })),
+    h('span.muted.chico', {}, t('smp.segundos', { s: (Math.max(0, libre) / 36 * 64 / 44100).toFixed(1) })));
   const input = h('input', { type: 'file', accept: 'audio/*,.wav,.aif,.aiff,.flac,.mp3', multiple: true, hidden: true, onchange: e => abrirArchivos([...e.target.files]) });
   const zonaSoltar = h('div.soltar', { role: 'button', tabindex: 0, onclick: () => input.click(), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') input.click(); } },
     icono('onda'), h('b', {}, t('smp.soltar')), h('span.chico', {}, t('smp.soltarAyuda')), input);
@@ -161,33 +161,35 @@ function dibujar() {
   ['dragleave', 'drop'].forEach(ev => zonaSoltar.addEventListener(ev, () => zonaSoltar.classList.remove('sobre')));
   zonaSoltar.addEventListener('drop', e => { e.preventDefault(); abrirArchivos([...e.dataTransfer.files]); });
 
-  raiz.append(h('div.top', {}, h('div', {}, h('div.eyebrow', {}, t('smp.eyebrow')), h('h1', {}, t('nav.samples')))),
-    h('section.panel', {}, h('header', {}, h('h3', {}, t('smp.espacio')), h('span.muted.chico', {}, t('smp.zona', { k: kb(Z) }))), med));
+  raiz.append(cabeza(t('nav.samples'), t('smp.eyebrow')),
+    h('section.panel', {}, h('header', {}, h('h3', {}, t('smp.espacio')), h('span.estado', {}, t('smp.zona', { k: kb(Z) }))), med));
   if (!conProtocolo()) raiz.append(h('div.banda', {}, h('p', {}, t('smp.sinAparato'))));
-  if (ultimo && conProtocolo()) raiz.append(h('div.banda', { role: 'status', style: { borderLeftColor: 'var(--ok)' } },
+  if (ultimo && conProtocolo()) raiz.append(h('div.banda', { role: 'status', style: { borderColor: 'var(--ink)' } },
     h('p', {}, h('b', {}, t('smp.enviado', { n: ultimo.nombre, l: ultimo.indice + 1 })), ' ', t('smp.dondeQueda')),
     botonProbar(ultimo.indice, ultimo.nombre), h('button.ico', { 'aria-label': t('cerrar'), onclick: () => { ultimo = null; dibujar(); } }, icono('x'))));
   raiz.append(zonaSoltar, ...items.map(editor));
   raiz.append(panelFab(libre), panelAparato());
 }
+/* un sí/no de la casa: caja que se invierte */
+const interruptor = (texto, si, cambiar) => h('button.btn.g.mini', { type: 'button', 'aria-pressed': !!si, onclick: e => { const v = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', v); cambiar(v); } }, texto);
 function editor(it) {
   const p = h('section.panel', {});
   const dur = (it.fin - it.ini) / it.rate, n = muestrasDe(it), b = bytesDe(it);
-  const nombre = h('input', { type: 'text', value: it.nombre, maxlength: 12, 'aria-label': t('nombre'), style: { flex: 1, textTransform: 'uppercase' }, oninput: e => it.nombre = e.target.value.toUpperCase().slice(0, 12) });
+  const nombre = h('input', { type: 'text', value: it.nombre, maxlength: 12, 'aria-label': t('nombre'), style: { flex: 1 }, oninput: e => it.nombre = e.target.value.toUpperCase().slice(0, 12) });
   const lugares = h('select.sel', { 'aria-label': t('smp.lugar'), onchange: e => { it.lugar = +e.target.value; dibujar(); } },
     ...[...Array(LUGARES).keys()].map(i => { const ocupadoPor = lista?.samples.find(s => s.indice === i); return h('option', { value: i, selected: i === it.lugar }, `${t('smp.tuyos')} ${i + 1}${ocupadoPor ? ' · ' + t('smp.reemplaza', { n: ocupadoPor.nombre }) : ''}`); }));
   const onda = h('div.onda');
   p.append(
     h('header', {}, h('div.fila', { style: { flex: 1, minWidth: '220px' } }, nombre), h('div.fila', {},
-      h('button.btn.g.mini', { onclick: () => oir(it) }, icono('tocar'), t('smp.oir')),
+      h('button.btn.g', { onclick: () => oir(it) }, icono('tocar'), t('smp.oir')),
       h('button.ico', { 'aria-label': t('quitar'), onclick: () => { items = items.filter(x => x !== it); dibujar(); } }, icono('x')))),
     onda,
+    h('div.seg', { role: 'group', 'aria-label': t('smp.tasa') }, ...TASAS.map(r => h('button', { 'aria-pressed': it.tasa === r, onclick: () => { it.tasa = r; dibujar(); } }, khz(r) + ' kHz'))),
     h('div.fila', {},
-      h('div.seg', { role: 'group', 'aria-label': t('smp.tasa') }, ...TASAS.map(r => h('button', { 'aria-pressed': it.tasa === r, onclick: () => { it.tasa = r; dibujar(); } }, khz(r) + ' kHz'))),
-      h('label.fila.chico', {}, h('input', { type: 'checkbox', checked: it.normalizar, onchange: e => it.normalizar = e.target.checked }), t('smp.normalizar')),
-      h('label.fila.chico', {}, h('input', { type: 'checkbox', checked: !!it.lazo, onchange: e => it.lazo = e.target.checked ? 1 : 0 }), t('smp.lazo')),
+      interruptor(t('smp.normalizar'), it.normalizar, v => it.normalizar = v),
+      interruptor(t('smp.lazo'), it.lazo, v => it.lazo = v ? 1 : 0),
       lugares),
-    h('div.fila.chico.muted', {}, `${dur.toFixed(2)} s · ${n} ${t('smp.muestras')} · ${kb(b)} · ${t('smp.ocupa', { k: kb(sectores(b)) })}`),
+    h('div.chico.muted', {}, `${dur.toFixed(2)} s · ${n} ${t('smp.muestras')} · ${kb(b)} · ${t('smp.ocupa', { k: kb(sectores(b)) })}`),
     h('div.prog', { 'data-id': it.id }, h('i', { style: { width: (it.prog * 100) + '%' } })),
     h('div.fila', { style: { justifyContent: 'flex-end' } },
       h('button.btn', { disabled: !conProtocolo() || it.prog > 0, onclick: () => enviar(it) }, icono('subir'), t('smp.enviar'))));
@@ -224,7 +226,7 @@ function dibujarOnda(caja, it) {
 function botonProbar(indice, nombre) {
   const tk = E.sel;
   return h('button.btn.g.mini', { disabled: !E.pr, onclick: async () => {
-    try { await mandar(tk, PAG.EDIT, 0, 4, SAMPLE_M(tk)); await mandar(tk, PAG.EDIT, 0, 1, 96 + indice); aviso(t('smp.probando', { n: nombre, p: meta.pistas[tk] })); }
+    try { if (!await algo(tk, E_SAMPLE)) return; await mandar(tk, PAG.EDIT, 0, 1, 96 + indice); aviso(t('smp.probando', { n: nombre, p: meta.pistas[tk] })); }
     catch (err) { aviso(explicar(err), { mal: true }); }
   } }, icono('tocar'), t('smp.probarEn', { p: meta.pistas[tk] }));
 }
@@ -232,14 +234,13 @@ function panelFab(libre) {
   if (!fab) { leerFab(); return h('div'); }
   if (!fab.length) return h('div');
   const sel = fab.filter(x => elegidas.has(x.archivo)), cabe = libre >= 0, ocupado = fabProg > 0;
-  const p = h('section.panel', {}, h('header', {}, h('div', {}, h('h3', {}, t('smp.fab')), h('p.muted.chico', {}, t('smp.fabAyuda')))));
-  p.append(h('div.lista', {}, ...fab.map(x => {
+  const p = h('section.panel', {}, h('header', {}, h('div', {}, h('h3', {}, t('smp.fab')), h('p.muted', {}, t('smp.fabAyuda')))));
+  p.append(h('div.texturas', {}, ...fab.map(x => {
     const ya = yaEnTuyos(x);
-    return h('label.fab', { 'data-ya': ya ? 1 : 0 },
-      h('input', { type: 'checkbox', checked: ya || elegidas.has(x.archivo), disabled: ya || ocupado, onchange: e => { e.target.checked ? elegidas.add(x.archivo) : elegidas.delete(x.archivo); dibujar(); } }),
-      h('span.nom', {}, x.nombre),
-      h('span.muted.chico', {}, ya ? t('smp.fabYa') : `${(x.muestras / x.tasa).toFixed(1)} s · ${khz(x.tasa)} kHz · ${kb(bytesFab(x))}`),
-      h('button.ico', { type: 'button', 'aria-label': t('smp.oir') + ' ' + x.nombre, onclick: e => { e.preventDefault(); oirFab(x); } }, icono('tocar')));
+    return h('div.textura', {},
+      h('button.caja', { type: 'button', 'aria-pressed': !ya && elegidas.has(x.archivo), disabled: ya || ocupado, onclick: () => { elegidas.has(x.archivo) ? elegidas.delete(x.archivo) : elegidas.add(x.archivo); dibujar(); } },
+        h('b', {}, x.nombre), h('small', {}, ya ? t('smp.fabYa') : `${(x.muestras / x.tasa).toFixed(1)} s · ${khz(x.tasa)} kHz · ${kb(bytesFab(x))}`)),
+      h('button.ico', { type: 'button', 'aria-label': t('smp.oir') + ' ' + x.nombre, onclick: () => oirFab(x) }, icono('tocar')));
   })));
   p.append(h('div.prog.fab', {}, h('i', { style: { width: (fabProg * 100) + '%' } })),
     h('div.fila', { style: { justifyContent: 'space-between' } },
@@ -248,14 +249,14 @@ function panelFab(libre) {
   return p;
 }
 function panelAparato() {
-  const p = h('section.panel', {}, h('header', {}, h('div', {}, h('h3', {}, t('smp.tuyos')), h('p.muted.chico', {}, t('smp.tuyosAyuda'))), h('button.ico', { 'aria-label': t('reintentar'), onclick: leerLista }, icono('reloj'))));
+  const p = h('section.panel', {}, h('header', {}, h('div', {}, h('h3', {}, t('smp.tuyos')), h('p.muted', {}, t('smp.tuyosAyuda'))), h('button.ico', { 'aria-label': t('reintentar'), onclick: leerLista }, icono('reloj'))));
   if (!conProtocolo()) { p.append(h('div.vacio', {}, icono('usb'), t('smp.conecta'))); return p; }
   if (listaErr) { p.append(h('div.banda.mal', {}, h('p', {}, explicar(listaErr)), h('button.btn.g.mini', { onclick: leerLista }, t('reintentar')))); return p; }
   if (!lista) { p.append(h('p.muted', {}, t('cargando'))); return p; }
   if (!lista.samples.length) { p.append(h('div.vacio', {}, icono('onda'), h('b', {}, t('smp.vacio')), h('span.chico', {}, t('smp.vacioAyuda')))); return p; }
-  p.append(h('div.lista', {}, ...lista.samples.map(s => h('div', {}, h('span.n', {}, s.indice + 1), h('span.nom', {}, s.nombre),
-    h('span.muted.chico', {}, `${(s.muestras / s.tasa).toFixed(2)} s · ${khz(s.tasa)} kHz · ${kb(s.bytes)}`),
-    h('span.muted.chico', {}, t('son.lugar', { n: 96 + s.indice })), botonProbar(s.indice, s.nombre),
+  p.append(h('div.lista', {}, ...lista.samples.map(s => h('div', {}, h('span.n', {}, String(s.indice + 1).padStart(2, '0')), h('span.nom', {}, s.nombre),
+    h('span.muted.chico.sobra', {}, `${(s.muestras / s.tasa).toFixed(2)} s · ${khz(s.tasa)} kHz · ${kb(s.bytes)} · ${t('son.lugar', { n: 96 + s.indice })}`),
+    botonProbar(s.indice, s.nombre),
     h('button.ico', { 'aria-label': t('smp.bajarWav'), onclick: () => bajarWav(s) }, icono('bajar')),
     h('button.ico', { 'aria-label': t('borrar'), onclick: () => borrarDelAparato(s) }, icono('basura'))))));
   return p;

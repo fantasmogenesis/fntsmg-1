@@ -1,6 +1,6 @@
 // La Estación: el armazón (secciones, conexión, avisos, tema e idioma). Cada sección es un módulo con montar(el)
 // que devuelve con qué desmontarse.
-import { h, icono, aviso, explicar, preguntar, $, ESTILOS, estiloPerilla } from './ui/util.js';
+import { h, icono, aviso, explicar, preguntar, $ } from './ui/util.js';
 import { t, idiomaApp, ponerIdioma, IDIOMAS } from './i18n.js';
 import { E, on, conectar, desconectar, detectar, sinMidi, hayProyecto, pedirParar } from './estado.js';
 import { cargarEspejo, mostrarEn, paleta } from './ui/espejo.js';
@@ -15,10 +15,12 @@ import * as grabar from './ui/grabar.js';
 const SECCIONES = [['secuencia', secuencia, true], ['sonido', sonido, true], ['mezcla', mezcla, true], ['samples', samples], ['proyectos', proyectos], ['grabar', grabar]];
 let actual = null, desmontar = null, main, nav, pill, banda, memoria = false;
 
+/* oscuro siempre, como la pantalla del aparato; el claro es una opción (no sigue el modo del sistema) */
 function tema(v) {
   if (v !== undefined) alm.pref('tema', v);
-  const x = alm.pref('tema') || 'auto';
-  if (x === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = x;
+  const x = alm.pref('tema') === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = x;
+  $('meta[name="theme-color"]')?.setAttribute('content', x === 'light' ? '#F2EEE4' : '#0B0B0A');
   return x;
 }
 
@@ -29,7 +31,7 @@ function armar() {
   mostrarEn(espejo);
   pill = h('button.pill', { onclick: () => E.conexion === 'sin' || E.conexion === 'error' ? ir('secuencia') : null });
   nav = h('nav.secciones', { 'aria-label': t('app.secciones') }, ...SECCIONES.map(([id]) => h('button', { 'data-id': id, onclick: () => ir(id) }, icono(id === 'mezcla' ? 'mezcla' : id), h('span', {}, t('nav.' + id)))));
-  const temaBtn = h('button.ico', { 'aria-label': t('app.tema'), title: t('app.tema'), onclick: () => { const s = { auto: 'light', light: 'dark', dark: 'auto' }[tema()]; tema(s); temaBtn.replaceChildren(icono(s === 'dark' ? 'luna' : s === 'light' ? 'sol' : 'ojo')); aviso(t('app.tema_' + s)); } }, icono(tema() === 'dark' ? 'luna' : tema() === 'light' ? 'sol' : 'ojo'));
+  const temaBtn = h('button.ico.tema', { 'aria-label': t('app.tema'), title: t('app.tema'), onclick: () => { const v = tema(tema() === 'dark' ? 'light' : 'dark'); temaBtn.replaceChildren(icono(v === 'dark' ? 'luna' : 'sol')); aviso(t('app.tema_' + v)); } }, icono(tema() === 'dark' ? 'luna' : 'sol'));
   const lang = h('select.sel', { 'aria-label': t('app.idioma'), onchange: e => { ponerIdioma(e.target.value); reiniciar(); } }, ...IDIOMAS.map(([c, n]) => h('option', { value: c, selected: c === idiomaApp() }, n)));
   const side = h('aside.side', {},
     h('div.mark', {}, 'FNTSMG-1', h('b', {}, t('app.nombre').toUpperCase())),
@@ -37,9 +39,6 @@ function armar() {
     h('button.mirror', { 'aria-label': t('app.espejo'), onclick: () => ir('grabar') }, espejo, h('span.rotulo', {}, t('app.espejo')), h('span.rec-dot', { hidden: true }, h('i'), 'REC')),
     nav,
     h('div.pie', {},
-      h('label.fila.chico', { style: { gap: '6px' } }, h('span.eyebrow', {}, t('app.perillas')),
-        h('select.sel', { 'aria-label': t('app.perillas'), onchange: e => { alm.pref('perilla', e.target.value); reiniciar(); } },
-          ...ESTILOS.map(x => h('option', { value: x, selected: x === estiloPerilla() }, t('app.perilla_' + x))))),
       h('div.fila', {}, temaBtn, lang)));
   banda = h('div');
   main = h('main', { id: 'contenido', tabindex: -1 });
@@ -71,7 +70,7 @@ function refrescar() {
 function bienvenida() {
   const d = detectar(), r = sinMidi(d), buscando = E.conexion === 'buscando' || E.cargando > 0;
   const pasos = h('ol', {}, h('li', {}, t('bien.paso1')), h('li', {}, t('bien.paso2')), h('li', {}, t('bien.paso3')));
-  return h('section.panel', { style: { maxWidth: '720px', margin: '6vh auto 0', padding: '28px', gap: '18px' } },
+  return h('section.panel.fw', { style: { maxWidth: '720px', width: '100%', margin: '6vh auto 0', gap: '18px', border: '0' } },
     h('div.eyebrow', {}, t('bien.eyebrow')), h('h1', {}, t('bien.titulo')),
     h('p.muted', {}, t('bien.texto')),
     r ? h('div.banda.mal', {}, h('p', {}, t('nomidi.' + r))) : pasos,
@@ -87,12 +86,12 @@ function pintarConexion() {
   pill.replaceChildren(h('i'), h('span', {}, t('con.' + c) + (c === 'conectado' && E.info ? ' · ' + E.info.version.replace('FNTSMG-1 ', '') : '')));
   pill.title = nombre || '';
   banda.replaceChildren();
-  const b = (txt, mal, ...acc) => banda.append(h('div', { style: { padding: '12px 24px 0' } }, h('div.banda' + (mal ? '.mal' : ''), { role: mal ? 'alert' : 'status' }, h('p', {}, txt), ...acc)));
+  const b = (txt, mal, ...acc) => banda.append(h('div', { style: { padding: '12px 24px 0' } }, h('div.banda' + (mal === 'demo' ? '.demo' : mal ? '.mal' : ''), { role: mal === true ? 'alert' : 'status' }, h('p', {}, txt), ...acc)));
   if (c === 'error') b(E.error?.codigo?.startsWith('NOMIDI_') ? t('nomidi.' + E.error.codigo.slice(7)) : explicar(E.error), true,
     h('button.btn.g.mini', { onclick: () => conectar('aparato') }, t('reintentar')), h('button.btn.g.mini', { onclick: () => conectar('demo') }, t('bien.demo')));
   if (c === 'perdido') b(t('con.perdidoTexto'), true, h('button.btn.g.mini', { onclick: () => conectar('aparato') }, t('reintentar')));
   if (c === 'espejo') b(t('con.espejoTexto'), false, h('button.btn.g.mini', { onclick: () => ir('grabar') }, t('nav.grabar')));
-  if (c === 'demo') b(t('con.demoTexto'), false, h('button.btn.g.mini', { onclick: () => conectar('aparato') }, icono('usb'), t('conectar')), h('button.btn.g.mini', { onclick: () => desconectar() }, t('con.salirDemo')));
+  if (c === 'demo') b(t('con.demoTexto'), 'demo', h('button.btn.g.mini', { onclick: () => conectar('aparato') }, icono('usb'), t('conectar')), h('button.btn.g.mini', { onclick: () => desconectar() }, t('con.salirDemo')));
   if (c === 'conectado') banda.append(h('div', { style: { padding: '12px 24px 0', display: 'flex', justifyContent: 'flex-end' } }, h('button.btn.g.mini', { onclick: () => desconectar() }, t('desconectar'))));
   if (E.info?.seguro) b(t('con.seguro'), true);
   if (memoria) b(t('app.sinGuardar'), false);

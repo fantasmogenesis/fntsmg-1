@@ -42,6 +42,7 @@ enum { FGC_R_BOMBO, FGC_R_CAJA, FGC_R_METAL, FGC_R_PERC, FGC_R_SINTE };
 
 typedef struct {
     uint8_t model, p[FGC_NP], on, gated;
+    uint8_t ext;                             /* (lo pone el aparato) 1: la ADSR de EDIT pág. 3 manda el volumen; 2: al soltar, la salida del motor */
     uint32_t gate, rng, t;
     int32_t amp, att_inc, kd, kr, sus, vel;  /* envolvente Q30 */
     int32_t env2, k2, env3, k3;              /* envolventes de barrido, ruido, golpe */

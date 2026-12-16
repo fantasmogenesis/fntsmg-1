@@ -22,7 +22,7 @@ def sel(k, total):    # el valor que elige la opción k de total (MUESTRA, TIPO,
 KICK = lambda k: sel(k, 10)     # TECHNO 808-LARGO ROTO SUB-DUB CINTA SECO 808-PACK13 PACK13 PACK14 PACK22
 TEX = lambda k: sel(k, 11)      # CORO CAMPANAS CINTA VIDRIO MAR-GRAVE METAL-ARCO HIELO TEXTURE-PAD PAD23 PAD25 PAD4
 AC = lambda k: sel(k, 9)        # m7 m9 menor mayor sus4 quintas cuartas dim m11
-DB = lambda k: sel(k, 8)        # m m7 5+m7 mayor 4+m7 5+9 m+10 sus4
+DB = lambda k: sel(k, 9)        # m m7 5+m7 mayor 4+m7 5+9 m+10 sus4 (DE LA ESCALA)
 TIEMPO = lambda k: sel(k, 4)    # 1/8 1/8. 1/4 3/8
 CA = lambda k: sel(k, 3)        # CUATRO, ALGORITMO: dos pares, cadena, tres a uno
 CR = lambda k: sel(k, 8)        # CUATRO, RAZÓN: .5 1 1.5 2 3 4 5 7

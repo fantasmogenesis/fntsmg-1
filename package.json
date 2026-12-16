@@ -1,0 +1,7 @@
+{
+  "name": "fntsmg-1",
+  "private": true,
+  "scripts": {
+    "test:todo": "set -o pipefail; sh firmware/host/pruebas.sh 2>&1 | LC_ALL=C tr -c '\\11\\12\\15\\40-\\176' '?' && node estacion/tools/prueba.mjs"
+  }
+}

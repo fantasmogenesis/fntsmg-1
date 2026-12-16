@@ -3,18 +3,18 @@
 // espejo), guarda sus ranuras, banco y samples en esta computadora y se porta como el aparato en lo que importa:
 // la flash solo se escribe parado, un traslado a la vez, la misma orden repetida no se aplica dos veces.
 import { CMD, OBJ, PAG, Esc, Lec, unpack7, crc32, mensaje, armarMeta } from './proto.js';
-import { proyectoVacio, pack, unpack, packPista, unpackPista, leerRegistro, F, off, NS, kitTomar, kitPoner } from './proyecto.js';
-import { meta, objetivo, perillasMotor, presets, SAMPLE_M, esSinte, sampleEn, resolver, reemplazo } from './meta.js';
+import { proyectoVacio, pack, unpack, packPista, unpackPista, leerRegistro, F, off, NS, NM, E_N, kitTomar, kitPoner, motorDe } from './proyecto.js';
+import { meta, objetivo, perillasMotor, presets, E_SAMPLE, MOTORES, esRel, sampleEn, resolver, reemplazo, motorActual, tomarLugar, ponerMotor, casaDe, nombreMotor } from './meta.js';
 import * as alm from './almacen.js';
 
 const RANURA = 8192 - 12, ZONA = 136 * 1024, SECTOR = 4096;
 const r = () => Math.random();
 
-/* la demo es una 0.10 con los motores nuevos: abre cualquier versión, la guarda en v9 y cambia los motores que salieron */
+/* la demo es una 0.11: abre cualquier versión, la guarda en v13 (como el aparato) y cambia los motores que salieron */
 function abrir(b) {
   const pr = unpack(b);
-  pr.ver = 9;
-  for (let t = 0; t < 8; t++) { pr.song[F.model + t] = reemplazo(t, pr.song[F.model + t]); for (const k of pr.kits) k[t] = reemplazo(t, k[t]); }
+  pr.ver = 13;
+  for (let t = 0; t < 8; t++) { pr.song[F.model + t] = reemplazo(pr.song, t, pr.song[F.model + t]); for (const k of pr.kits) k[t] = reemplazo(pr.song, t, k[t]); }
   return pr;
 }
 
@@ -96,21 +96,28 @@ export class AparatoDemo {
     const pr = this.pr;
     switch (cmd) {
       case CMD.INFO:
-        e.u7(1).u7(9).u7(16).u7(8).u7(32).u7(16).u21(RANURA).u7(96).u14(512).u21(ZONA).u21(this._libre()).u7(this.ajustes.idioma).u14(this.cont).u7(this.tocando ? 2 : 0)
-          .bloque(new TextEncoder().encode('FNTSMG-1 0.10 DEMO'));
+        e.u7(1).u7(13).u7(16).u7(8).u7(32).u7(16).u21(RANURA).u7(96).u14(512).u21(ZONA).u21(this._libre()).u7(this.ajustes.idioma).u14(this.cont).u7(this.tocando ? 2 : 0)
+          .bloque(new TextEncoder().encode('FNTSMG-1 0.11 DEMO'));
         return [0, e];
       case CMD.ESCUCHA: this.escucha = l.u7(); this.escuchaHasta = performance.now() + 3000; return [0, e];
       case CMD.META: return [0, this._meta(l, e)];
       case CMD.PERILLA: {
         const t = l.u7(), pag = l.u7(), sub = l.u7(), k = l.u7(), v = l.s14();
+        /* rev. 10: ALGO recibe el número del motor (uno que salió, su reemplazo) y le busca lugar; la pista llena es NO_CABE */
+        if (pag === PAG.EDIT && k === 4 && t < 8) {
+          const x = Math.max(0, Math.min(E_N - 1, v)), id = MOTORES[x].sale ?? x, m = tomarLugar(pr, t, id);
+          if (m < 0) throw Object.assign(new Error(), { datos: new Esc(), valueOf: () => 5 });
+          if (m !== pr.song[F.model + t]) { ponerMotor(pr, t, m, id); pr.kitOwn |= 1 << (pr.song[F.cur] % 16); this._cambio(1, pr.song[F.cur], 1 << t); }
+          this.sel = t;
+          return [0, e.s14(motorActual(pr, t)).u14(this.cont).u7(pr.song[F.model + t])];
+        }
         const g = objetivo(pag === PAG.CADENA ? t : t & 7, pag, sub, k, this.ajustes);
         if (!g || t > (pag === PAG.CADENA ? 15 : 7)) throw 2;
         const gr = resolver(g, pr);
+        if (!gr) throw 2;
         let q = Math.max(gr.min, Math.min(gr.max, v));
         /* la perilla SAMPLE solo acepta lugares con sample: el más cercano hacia abajo (o hacia arriba) */
-        if (pag === PAG.EDIT && sub === 0 && k === 1 && pr.song[F.model + t] === SAMPLE_M(t)) q = sampleEn(q)?.lugar ?? q;
-        /* ALGO recibe el lugar; uno que salió se cambia por su reemplazo */
-        if (pag === PAG.EDIT && k === 4) q = reemplazo(t, q);
+        if (pag === PAG.EDIT && sub === 0 && k === 1 && motorActual(pr, t) === E_SAMPLE) q = sampleEn(q)?.lugar ?? q;
         g.set(pr, q);
         if (pag === PAG.GLO && sub === 1 && k === 2) { this._cambio(128); this._guardar(); }
         else this._cambio(pag === PAG.SCL ? 2 : 1, pr.song[F.cur], 1 << t);
@@ -121,7 +128,7 @@ export class AparatoDemo {
       }
       case CMD.PERILLAS: {
         const t = l.u7(), pag = l.u7(), sub = l.u7();
-        for (let k = 0; k < 4; k++) { const g = objetivo(t, pag, sub, k, this.ajustes); e.s14(g && !g.accion ? g.get(pr) : 0); }
+        for (let k = 0; k < 4; k++) { const g = resolver(objetivo(t, pag, sub, k, this.ajustes), pr); e.s14(g && !g.accion ? g.get(pr) : 0); }
         return [0, e];
       }
       case CMD.PASO: {
@@ -261,7 +268,10 @@ export class AparatoDemo {
     const tipo = l.u7(), pr = this.pr;
     let d;
     if (tipo === 0) d = meta.pistas;
-    else if (tipo === 1) { const t = l.u7(); if (t > 7) throw 2; d = meta.modelos[t]; }
+    else if (tipo === 1) {                         /* rev. 10: los 16 lugares con su motor; vacío o de los que salieron, sin nombre */
+      const t = l.u7(); if (t > 7) throw 2;
+      d = Array.from({ length: NM }, (_, m) => { const id = motorDe(pr.song, t, m); return { motor: id, nombre: id < E_N && MOTORES[id].sale == null ? nombreMotor(id) : '' }; });
+    }
     else if (tipo === 2) {
       const t = l.u7(), pag = l.u7(), sub = l.u7();
       d = [0, 1, 2, 3].map(k => { const g = resolver(objetivo(t, pag, sub, k, this.ajustes), pr); return g ? { nombre: g.nombre || '', min: g.min, max: g.max } : { nombre: '', min: 0, max: 0 }; });
@@ -269,9 +279,9 @@ export class AparatoDemo {
       const t = l.u7(), pag = l.u7(), sub = l.u7(), k = l.u7(), v = l.s14(), g = resolver(objetivo(t, pag, sub, k, this.ajustes), pr);
       if (!g) throw 2;
       d = g.fmt(v);
-    } else if (tipo === 4) { const t = l.u7(), m = l.u7(); d = presets(t, m).map(x => x.nombre); }
+    } else if (tipo === 4) { const t = l.u7(), m = l.u7(); if (t > 7 || m >= NM || motorDe(pr.song, t, m) >= E_N) throw 2; d = presets(t, motorDe(pr.song, t, m)).map(x => x.nombre); }
     else if (tipo === 5) { const b = l.u7(); if (b > 3) throw 2; d = meta.samples[b]; }
-    else if (tipo === 6) { const q = l.u7(); d = q === 3 ? perillasMotor(l.u7() & 7, pr.song[F.model]).slice(0, 7) : [meta.condiciones, meta.escalas, meta.formas, null, meta.performance][q]; if (!d) throw 2; }
+    else if (tipo === 6) { const q = l.u7(); d = q === 3 ? (t => perillasMotor(t, motorActual(pr, t)).slice(0, 7))(l.u7() & 7) : [meta.condiciones, meta.escalas, meta.formas, null, meta.performance][q]; if (!d) throw 2; }
     else throw 2;
     return e.bloque(armarMeta(tipo, d));
   }
@@ -299,10 +309,12 @@ export class AparatoDemo {
       if (st.p < 100 && r() * 100 >= st.p) continue;
       if (st.c >= 1 && st.c <= 9) { const AB = [[1, 2], [2, 2], [1, 3], [2, 3], [3, 3], [1, 4], [2, 4], [3, 4], [4, 4]][st.c - 1]; if (this.loops[t] % AB[1] !== AB[0] - 1) continue; }
       if (st.c === 10) continue;
-      const m = pr.song[F.model + t], ps = [];
-      for (let i = 0; i < 8; i++) { const b = pr.song[off.p(t, m, i)], lk = st.lk[i]; ps.push(lk === 255 ? b : esSinte(t) && i === 0 ? Math.max(0, Math.min(127, b + lk - 64)) : lk); }
+      const m = pr.song[F.model + t], id = motorActual(pr, t), rel = esRel(t, id), ps = [];
+      for (let i = 0; i < 8; i++) { const b = pr.song[off.p(t, m, i)], lk = st.lk[i]; ps.push(lk === 255 ? b : rel && i === 0 ? Math.max(0, Math.min(127, b + lk - 64)) : lk); }
       const vel = st.v === 2 ? 127 : 96;
-      const golpe = () => { this.nivel[t] = Math.min(1, vel / 127); if (this.escucha & 1 && performance.now() < this.escuchaHasta) this._sale(Uint8Array.from([0xF0, 0x7D, 0x46, 0x47, 1, t, m, vel, ...ps, 0xF7])); };
+      /* el espejo dibuja el motor como en su pista de fábrica: su lugar ahí y, al final, el dibujo (0..3 percusión, 4 sinte) */
+      const [ch, cm] = casaDe(t, id);
+      const golpe = () => { this.nivel[t] = Math.min(1, vel / 127); if (this.escucha & 1 && performance.now() < this.escuchaHasta) this._sale(Uint8Array.from([0xF0, 0x7D, 0x46, 0x47, 1, t, cm, vel, ...ps, Math.min(ch, 4), 0xF7])); };
       golpe();
       for (let k = 1; k < st.r; k++) setTimeout(golpe, k * 60000 / pr.song[F.bpm] / 4 / each * 2 / st.r);
     }
@@ -327,7 +339,7 @@ export function ejemplo() {
   const pr = proyectoVacio(), s = pr.song;
   s[F.bpm] = 124; s[F.swing] = 12;
   [0, 4, 0, 1, 1, 6, 2, 5].forEach((m, t) => s[F.model + t] = m);
-  for (let t = 0; t < 8; t++) { const m = s[F.model + t], ps = presets(t, m)[t === 4 ? 3 : 1]; if (ps) ps.p.forEach((v, i) => s[off.p(t, m, i)] = v); }
+  for (let t = 0; t < 8; t++) { const m = s[F.model + t], ps = presets(t, motorDe(s, t, m))[t === 4 ? 3 : 1]; if (ps) ps.p.forEach((v, i) => s[off.p(t, m, i)] = v); }
   const P = pr.pats[0];
   P.forEach(tr => tr.len = 16);
   for (let i = 0; i < 16; i += 4) P[0].st[i].v = 1;

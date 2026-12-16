@@ -108,28 +108,59 @@ static fg_seq_q_t *push(fg_seq_t *q, unsigned kind, unsigned t, uint32_t s, uint
 
 /* ---- notas y rebanadas relativas ---- */
 
-static int relNote(int base, int lk)
+const uint8_t FG_SCALE_N[8] = {12, 7, 7, 7, 7, 5, 5, 7};
+const uint8_t FG_SCALE_I[8][12] = {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {0, 2, 3, 5, 7, 8, 10}, {0, 2, 4, 5, 7, 9, 11}, {0, 2, 3, 5, 7, 9, 10},
+                                   {0, 1, 3, 5, 7, 8, 10}, {0, 3, 5, 7, 10}, {0, 2, 4, 7, 9}, {0, 1, 4, 5, 7, 8, 11}};
+/* la nota de la escala más cercana (empate: la de abajo) */
+int fg_seq_snap(unsigned sc, int root, int s)
 {
-    int sb = base * 61 / 128, s = clampi(sb + lk - 64, 0, 60), v = (s * 128 + 60) / 61;
+    sc &= 7u;
+    if (!sc) return s;
+    int d = ((s - root) % 12 + 12) % 12, best = 0, bd = 99;
+    for (unsigned i = 0; i <= FG_SCALE_N[sc]; i++) {
+        int c = i < FG_SCALE_N[sc] ? FG_SCALE_I[sc][i] : 12, e = c > d ? c - d : d - c;
+        if (e < bd) { bd = e; best = c; }
+    }
+    return s - d + best;
+}
+static int root_of(const fg_seq_t *q) { return ((q->transp % 12) + 12) % 12; }
+
+/* sintes: la NOTA (0..127 = 61 semitonos desde C1) más el desplazamiento lk − 64, acomodada a la escala de GLO */
+static int relNote(const fg_seq_t *q, int base, int lk)
+{
+    int sb = base * 61 / 128, s = clampi(sb + lk - 64, 0, 60);
+    s = fg_seq_snap(q->scale, root_of(q), s);
+    if (s > 60) s -= 12; else if (s < 0) s += 12;
+    int v = (s * 128 + 60) / 61;
     return v > 127 ? 127 : v;
+}
+/* SAMPLE en las pistas 1–4: su AFINACIÓN es un valor por semitono (64 = el sample tal cual, se toma como C) */
+static int sampNote(const fg_seq_t *q, int v)
+{
+    int s = fg_seq_snap(q->scale, root_of(q), clampi(v, 40, 88) - 4) + 4;   /* (−4: la nota MIDI, 64 → 60) */
+    if (s > 88) s -= 12; else if (s < 40) s += 12;
+    return s;
 }
 
 static unsigned loadLocks(const fg_seq_t *q, unsigned t, const uint8_t *lk, uint8_t *buf)
 {
-    unsigned mask = 0, m = q->model[t];
+    unsigned mask = 0, m = q->model[t], rel = q->kind[t] & FG_SEQ_REL, nts = !rel && (q->kind[t] & FG_SEQ_NOTAS);
     const uint8_t *b = q->pbase[t][m];
+    int tp = q->transp, all = tp || q->ttr[t] || (q->scale & 7u);
     for (unsigned n = 0; n < 8; n++) {
         if (lk[n] == FG_NONE) continue;
         int v = lk[n];
-        if (t >= 4 && n == 0) v = relNote(b[0], v + q->transp + q->ttr[t]);   /* (el modelo 3 ya no es CHOPS: nota como los demás) */
-        else if (t < 4 && n == 0 && q->ttr[t]) v = clampi(v + q->ttr[t] * 2, 0, 127);
+        if (rel && n == 0) v = relNote(q, b[0], v + tp + q->ttr[t]);   /* (el modelo 3 ya no es CHOPS: nota como los demás) */
+        else if (nts && n == 0) v = sampNote(q, v + tp + q->ttr[t]);
+        else if (!rel && n == 0 && q->ttr[t]) v = clampi(v + q->ttr[t] * 2, 0, 127);
         buf[n] = (uint8_t)v; mask |= 1u << n;
     }
-    if (t >= 4 && (q->transp || q->ttr[t]) && !(mask & 1u)) {
-        buf[0] = (uint8_t)relNote(b[0], 64 + q->transp + q->ttr[t]);
+    if (rel && all && !(mask & 1u)) {
+        buf[0] = (uint8_t)relNote(q, b[0], 64 + tp + q->ttr[t]);
         mask |= 1u;
     }
-    if (t < 4 && q->ttr[t] && !(mask & 1u)) { buf[0] = (uint8_t)clampi(b[0] + q->ttr[t] * 2, 0, 127); mask |= 1u; }
+    if (nts && all && !(mask & 1u)) { buf[0] = (uint8_t)sampNote(q, b[0] + tp + q->ttr[t]); mask |= 1u; }
+    if (!rel && !nts && q->ttr[t] && !(mask & 1u)) { buf[0] = (uint8_t)clampi(b[0] + q->ttr[t] * 2, 0, 127); mask |= 1u; }
     return mask;
 }
 
@@ -153,7 +184,8 @@ static void fire(fg_seq_t *q, fg_seq_ev_t *e, unsigned t, int vel, const uint8_t
     unsigned az = q->azar[t];
     if (az) {                                     /* cada golpe un poco distinto: color/tono ±19, caída ±16, fuerza -30 */
         unsigned m = q->model[t];
-        const uint8_t *tg = t < 4 ? AZ[t][m & 1u] : AZS[m < 8 ? m : 0];
+        unsigned ak = q->kind[t] & FG_SEQ_AZ;
+        const uint8_t *tg = ak < 8u ? AZ[ak >> 1][ak & 1u] : AZS[ak - 8u];
         const uint8_t *b = q->pbase[t][m];
         for (int k = 0; k < 2; k++) {
             unsigned i = tg[k];
@@ -212,8 +244,9 @@ static int passes(fg_seq_t *q, unsigned t, const fg_step_t *st)
 {
     unsigned c = st->c;
     if (c >= 1 && c <= 9 && q->loops[t] % CONDAB[c][1] != (uint32_t)(CONDAB[c][0] - 1)) return 0;
-    if (c == FG_COND_FILL && !q->fill) return 0;
-    if (c == FG_COND_NOFILL && q->fill) return 0;
+    unsigned fill = q->fill && ((q->pmask >> t) & 1u);   /* (FILL en las pistas elegidas) */
+    if (c == FG_COND_FILL && !fill) return 0;
+    if (c == FG_COND_NOFILL && fill) return 0;
     if (st->p < 100 && (uint64_t)fg_rand(&q->rng) * 100u >= (uint64_t)st->p << 32) return 0;
     return 1;
 }
@@ -248,9 +281,10 @@ static void decide(fg_seq_t *q, uint32_t dk, uint32_t atS, uint32_t atF)
     }
     uint32_t pk = q->patTick++;
     const fg_pattern_t *pat = &q->pat[q->cur];
-    int rep = (q->perf & FG_SEQ_REP8) ? 2 : (q->perf & FG_SEQ_REP4) ? 4 : 0;
+    int rep = (q->perf & FG_SEQ_REP8) ? 2 : (q->perf & FG_SEQ_REP4) ? 4 : (q->perf & FG_SEQ_REP2) ? 8 : 0;
     int32_t S = (int32_t)sr15(q), bpm = q->bpm;
     int autofill = q->fill && !has_fill(pat);
+    unsigned az = (q->perf & FG_SEQ_AZAR) ? fg_rand(&q->rng) >> 28 : 0;   /* AZAR: el mismo paso al azar para todas (de su fila de 16) */
     for (unsigned t = 0; t < FG_SEQ_T; t++) {
         const fg_track_t *tr = &pat->tr[t];
         int m = MULT[tr->spd], len = tr->len ? tr->len : 1;
@@ -259,19 +293,21 @@ static void decide(fg_seq_t *q, uint32_t dk, uint32_t atS, uint32_t atF)
         q->pos[t] = (int16_t)((prev + 1) % len);
         if (prev >= 0 && q->pos[t] == 0) q->loops[t]++;
         int s = q->pos[t];
-        if (rep && q->repK[t] >= 0) { s = ((q->repA[t] - rep + (int)(q->repK[t] % rep)) % len + len) % len; q->repK[t]++; }
+        unsigned mine = (q->pmask >> t) & 1u;
+        if (rep && mine && q->repK[t] >= 0) { s = ((q->repA[t] - rep + (int)(q->repK[t] % rep)) % len + len) % len; q->repK[t]++; }
+        else if (mine && (q->perf & FG_SEQ_AZAR)) s = ((s & ~15) + (int)az) % len;
         const fg_step_t *st = &tr->st[s];
         fg_seq_q_t *e = push(q, QK_APPLY, t, atS, atF);
         if (e) { e->st = (uint8_t)s; fg_copy(e->lk, st->lk, 12); for (unsigned i = 0; i < 8; i++) e->au[i] = (uint8_t)FG_AU_GET(st, i); }
         fg_step_t fs;                                             /* el fill automático: la caja en dieciseisavos que crecen */
         unsigned b16 = (unsigned)s % 16u;                         /* (redoble al final), la percusión a contratiempo */
-        if (autofill && (t == 1 || t == 3)) {
+        if (autofill && mine && (t == 1 || t == 3)) {
             fs = *st; fs.c = 0; fs.p = 100; fs.u = 0;
             if (t == 1) { fs.v = b16 % 4u == 0 ? 2 : 1; fs.r = b16 >= 14u ? 2 : 1; }
             else { fs.v = (b16 & 1u) ? 1 : st->v; fs.r = 1; }
             st = &fs;
         }
-        if (!st->v || ((q->perf & FG_SEQ_NOKICK) && t == 0) || ((q->perf & FG_SEQ_SOLOPERC) && t >= 4)) continue;
+        if (!st->v) continue;
         if (!passes(q, t, st)) continue;
         if (q->dens[t] < 127u && st->v != 2 && (fg_rand(&q->rng) >> 25) >= q->dens[t]) continue;   /* DENSIDAD: los acentos se quedan */
         int vel = st->v == 2 ? 127 : 100, r = st->r ? st->r : 1;
@@ -523,8 +559,9 @@ void fg_seq_init(fg_seq_t *q, uint32_t sr, uint32_t seed)
         q->lfoLastD[t] = -1; q->lfoLastV[t] = -1;
         q->lfo2[t][1] = 40; q->lfo2LastD[t] = -1; q->lfo2LastV[t] = -1;
         q->dens[t] = 127;
+        q->kind[t] = (uint8_t)(t < 4 ? 2 * t : FG_SEQ_REL | FG_SEQ_NOTAS | 8u);
     }
-    q->bpm = 124; q->queued = -1;
+    q->bpm = 124; q->queued = -1; q->pmask = 0xFF;
     q->rng = seed ? seed : 1u;
     q->lfo_rng = (seed ^ 0x9E3779B9u) ? (seed ^ 0x9E3779B9u) : 1u;
     retime(q);
@@ -536,7 +573,7 @@ uint32_t fg_seq_step_samples(const fg_seq_t *q) { return (sr15(q) * 2u + q->bpm)
 void fg_seq_params(const fg_seq_t *q, unsigned t, unsigned mask, const uint8_t *lk, uint8_t *out)
 {
     const uint8_t *b = q->pbase[t][q->model[t]];
-    for (unsigned i = 0; i < 8; i++) out[i] = ((mask >> i) & 1u) ? lk[i] : b[i];
+    for (unsigned i = 0; i < 8; i++) out[i] = ((mask >> i) & 1u) && lk[i] <= 127u ? lk[i] : b[i];   /* (> 127: el lock de TOCAR de DUB, no es una perilla) */
 }
 
 void fg_seq_play(fg_seq_t *q, int on)
@@ -589,10 +626,17 @@ void fg_seq_mutes(fg_seq_t *q, unsigned mute, unsigned solo, int now)
     fg_seq_ev_t *e = emit_now(q, FG_EV_MUTE, 0);
     if (e) { e->a = (uint8_t)mute; e->b = (uint8_t)solo; }
 }
-void fg_seq_perf(fg_seq_t *q, unsigned seqflags)
+void fg_seq_perf(fg_seq_t *q, unsigned seqflags, unsigned mask)
 {
+    q->pmask = (uint8_t)mask;
     for (int t = 0; t < FG_SEQ_T; t++) {
-        if (seqflags & (FG_SEQ_REP4 | FG_SEQ_REP8)) { if (q->repK[t] < 0) { q->repA[t] = (int16_t)(q->pos[t] + 1); q->repK[t] = 0; } }
+        if (seqflags & (FG_SEQ_REP4 | FG_SEQ_REP8 | FG_SEQ_REP2)) {
+            if (q->repK[t] < 0) {    /* en la rejilla: sigue igual hasta acabar el tiempo (u octavo) y repite ese pedazo */
+                int rep = (seqflags & FG_SEQ_REP8) ? 2 : (seqflags & FG_SEQ_REP4) ? 4 : 8, len = q->pat[q->cur].tr[t].len ? q->pat[q->cur].tr[t].len : 1;
+                int n1 = (q->pos[t] + 1) % len, u = n1 - n1 % rep;
+                q->repA[t] = (int16_t)(u + rep); q->repK[t] = (int16_t)(n1 - u);
+            }
+        }
         else q->repK[t] = -1;
     }
     q->perf = (uint8_t)seqflags;

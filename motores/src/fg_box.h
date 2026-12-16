@@ -9,6 +9,7 @@
  * un paso es un byte, y lo que mueve muchos bytes (copiar, cargar) pausa el audio un bloque.
  * La plataforma da: fg_core1_run/wait (otro núcleo o nada), y en fg_box_t las funciones de guardado y el reloj. */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #include "fg_kick.h"
 #include "fg_snare.h"
@@ -22,6 +23,7 @@
 #include "fg_usr.h"
 
 /* botones, en el orden de las etiquetas del FM-1 (el mismo que Felucca panel.c) */
+#define FBX_GRID_END 142                    /* donde acaba la rejilla de 4×4 (pasos o efectos); abajo, el visual */
 enum { FB_FX, FB_SCL, FB_ENV, FB_LFO, FB_EDIT, FB_GLO, FB_HOME, FB_SAVE, FB_ARP, FB_SEQ, FB_PLAY, FB_REC,
        FB_OCTDN, FB_OCTUP, FB_NBTN };
 /* perillas: las tres de arriba y las cuatro de sonido */
@@ -42,15 +44,15 @@ enum { FE_SELECT, FE_ALGO, FE_PRESET, FE_K1, FE_K2, FE_K3, FE_K4, FE_NENC };
  * blancas son pasos (SEQ) o notas (ARP) */
 enum { PG_EDIT, PG_ENV, PG_FX, PG_SCL, PG_LFO, PG_GLO, PG_CHAIN, PG_ARP, PG_PASO, PG_PATS, PG_SLOTS, PG_N };
 enum { BK_MUTE = 8, BK_COPY = 9, BK_PASTE = 10 };  /* las tres negras de arriba: sostenerlas cambia lo que hacen las otras */
-#define FBX_PERF_FILL 15                    /* el FX de performance que es el FILL (la blanca 16) */
+#define FBX_PERF_FILL 15                    /* el FX de performance que es el FILL (en el catálogo; de fábrica, la blanca 16) */
+#define FBX_FXC 18                          /* efectos en el catálogo: los 16 de siempre, REPITE 1/2 y SIN AGUDOS */
 
 typedef struct { uint8_t type, t, a, b; int32_t v; } fbx_msg_t;
-typedef struct { uint8_t t, m, vel, p[8]; } fbx_hit_t;
+typedef struct { uint8_t t, m, vel, p[8]; } fbx_hit_t;      /* t: la pista y arriba (t >> 4) el dibujo; m: el modelo (los de la pista de siempre del motor) */
 typedef struct { uint8_t key, m; char name[11]; uint8_t p[8]; } fbx_upre_t;   /* key = pista; m = modelo */
 /* arpegiador de un sinte (lado del audio): las teclas sostenidas y por dónde va */
 typedef struct {
-    uint8_t on, cfg[4], cfg2[4], n, keys[16], lks[16], pos, up, held, rep, cnt, last;
-    uint32_t next, lastk;
+    uint8_t on, cfg[4], cfg2[4], n, keys[16], lks[16], pos, held, rep, cnt, last;
     int32_t rx;                             /* REC: el tick de la última nota grabada (una por paso) */
 } fbx_arp_t;
 #define FBX_UNDO_N 6                        /* deshacer: estados guardados (sonido de las pistas + el patrón) */
@@ -73,9 +75,25 @@ typedef struct {
     uint8_t lfo2[8][4];                     /* LFO pág. 2: el segundo LFO (destino, velocidad, profundidad, forma) */
     uint8_t arp[8][4], arp_on;              /* ARP: modo, velocidad, octavas, sostener; bit t: prendido */
     uint8_t arp2[8][4];                     /* ARP pág. 2 (v8): LARGO (64 = como siempre), REPETIR (0 = cada nota una vez), PROBABILIDAD, ACENTO */
+    uint8_t eng[8][FBX_NM];                 /* (v10) el motor de cada lugar: su número en el catálogo (fg_box.c, E_*); 255 vacío */
+    uint8_t duck_src;                       /* (v10) la pista que baja a las demás según su SIDECHAIN (255: ninguna) */
+    uint8_t env[8][4];                      /* (v11) EDIT pág. 3: ATAQUE, CAÍDA, SOSTÉN, SALIDA (fg_adsr.h; 0 127 127 127 no hace nada) */
+    uint8_t gate[4];                        /* (v11) FX pág. 3, el gate con patrones: PATRÓN (0 no, 1..16), RITMO, PROFUNDIDAD, PISTAS */
+    uint8_t toca[8][4];                     /* (v12) DUB, EDIT pág. 4 TOCAR: MODO, VELOCIDAD, PATRÓN, INVERSIÓN (fg_synth.h FGY_T_*, FGY_I_*) */
+    uint8_t fxsel[16];                      /* (v13) FX pág. 5 LUGARES: el efecto del catálogo en cada blanca (fg_box.c FXC; de fábrica, i) */
 } fbx_song_t;
+#define FBX_SONG_V9 ((offsetof(fbx_song_t, eng) + 1u) & ~1u)   /* la canción de la v9 (hasta arp2, con su byte de relleno) */
+#define FBX_SONG_V10 offsetof(fbx_song_t, env)                  /* la de la v10 (hasta duck_src: 6852, par) */
+#define FBX_SONG_V11 offsetof(fbx_song_t, toca)                 /* la de la v11 (hasta gate) */
+#define FBX_SONG_V12 offsetof(fbx_song_t, fxsel)                /* la de la v12 (hasta toca) */
 /* la canción hasta la v8 (0.10 antes de los motores nuevos): 11 motores por pista. Se lee y se pasa a la de ahora */
-const char *fbx_model_name(unsigned t, unsigned m);   /* el nombre de un motor de la pista t (con la marca "\1") */
+struct fg_box;
+const char *fbx_model_name(const struct fg_box *b, unsigned t, unsigned m);
+unsigned fbx_model_id(const struct fg_box *b, unsigned t, unsigned m);   /* el motor (E_*: también su ícono en fg_iconos.h) */
+const char *fbx_fx_name(unsigned e);       /* el nombre de un efecto del catálogo */
+unsigned fbx_fx_of(const struct fg_box *b, unsigned i);   /* el efecto (del catálogo) que tiene la blanca i */
+int fbx_page_tag(const struct fg_box *b, char *o, unsigned cap, unsigned *pn, unsigned *np);   /* «EDIT» y la página (pn de np); 0 si no es de botón */   /* el nombre del motor del lugar m de la pista t (con la marca "\1") */
+void fbx_lock_text(struct fg_box *b, unsigned t, unsigned i, int v, char *o, unsigned cap);   /* un lock como lo dice la perilla: «BARRIDO 90» */
 #define FBX_NM8 11
 typedef struct {
     uint8_t model[8], p[8][FBX_NM8][8], mix[8][4], fx[8], lfo[8][4], azar[8];
@@ -101,19 +119,33 @@ typedef struct {
 typedef struct {
     uint8_t model[8], kp[8][8], mix[8][4], mix2[8][4], lfo[8][4], lfo2[8][4], scl2[8][4], azar[8];
     uint8_t arp[4][4], arp2[4][4], arp_on;
+    uint8_t arpd[4][4], arpd2[4][4];        /* (v10) el ARP de las pistas 1–4 */
+    uint8_t env[8][4];                      /* (v11) la envolvente de EDIT pág. 3 */
+    uint8_t toca[8][4];                     /* (v12) TOCAR de DUB (EDIT pág. 4) */
 } fbx_kit_t;
+#define FBX_KIT_V9 offsetof(fbx_kit_t, arpd)
+#define FBX_KIT_V10 offsetof(fbx_kit_t, env)
+#define FBX_KIT_V11 offsetof(fbx_kit_t, toca)
 
 typedef struct {
     char label[44], value[28];
-    int16_t bar;                            /* 0..256, −1 sin barra */
+    int16_t bar, ghost;                     /* 0..256, −1 sin barra; ghost: adónde regresa al soltar (−1 no) */
+    int32_t pat;                            /* el patrón del gate (16 bits: abierto) en lugar de la barra; −1 ninguno */
     uint32_t until;
 } fbx_ov_t;
 
+/* el motor de una pista: cualquiera de las seis clases, en el mismo lugar. Cambiar de clase reinicia el lugar (la
+ * cola que sonaba se corta); dentro de una clase se cambia de modelo como siempre. Las perillas de cada lugar de motor
+ * las guarda el secuenciador (Q.pbase): al elegirlo se le pasan */
+enum { FBX_EK_KICK, FBX_EK_SNARE, FBX_EK_METAL, FBX_EK_PERC, FBX_EK_SYNTH, FBX_EK_CAND, FBX_EK_N, FBX_EK_NONE = 255 };
+typedef struct {
+    uint8_t k;                              /* la clase (FBX_EK_*) */
+    union { fg_kick_t kick; fg_snare_t snare; fg_metal_t metal; fg_perc_t perc; fg_synth_t synth; fg_cand_t cand; } u;
+} fbx_eng_t;
+
 typedef struct fg_box {
     /* ---------------- audio ---------------- */
-    fg_kick_t K; fg_snare_t SN; fg_metal_t MT; fg_perc_t PC; fg_synth_t SY[4];
-    fg_cand_t CA[8];                        /* los motores nuevos de la 0.10 (fg_cand.h): uno por pista, el que esté elegido */
-    fg_metal_t MT2;                         /* PLACA en la pista de PERC (la de METAL sigue en MT) */
+    fbx_eng_t E[8];                         /* el motor de cada pista */
     fg_mix_t MX;
     fg_seq_t Q;
     fg_seq_ev_t ev[96];
@@ -149,7 +181,15 @@ typedef struct fg_box {
     volatile uint32_t ck_fix, ck_snap;
     uint8_t ck_filt, ck_src;                /* de dónde se acepta el reloj (FBX_SRC_*; 0 cualquiera) y de dónde viene el que se sigue */
     uint8_t och;                            /* (audio) canal de salida de la pista 1 (0..8): las demás siguen */
-    fbx_arp_t ar[4];
+    fbx_arp_t ar[8];                        /* el ARP de cada pista (los motores de golpe: NOTE REPEAT) */
+    fg_adsr_k_t envk[8];                    /* EDIT pág. 3 de cada pista (lado del audio); los sintes la leen por voz */
+    fg_adsr_t envs[8];                      /* (la de la pista: percusión y los motores nuevos, que son de una voz) */
+    uint8_t envp[8][4];                     /* (lo que se calculó en envk: si el patrón trae lo mismo, no se recalcula) */
+    uint8_t tocap[8][4];                    /* (audio) TOCAR de DUB de cada pista: se le pasa al motor en cada bloque */
+    uint8_t g_rate;                         /* (audio) el RITMO del gate con patrones: 1/8 1/16 1/32 y sus tresillos */
+    uint8_t a_metro, a_mvol;                /* (audio) el metrónomo suena (la interfaz decide: SIEMPRE, o AL GRABAR con REC) y su volumen */
+    uint32_t mt_ph, mt_inc, ci_pos, ci_len; /* (audio) el clic: fase y paso; la CUENTA: dónde va y cuánto dura (0: no hay) */
+    int32_t mt_amp;
     fgy_eco_t eco;                          /* el eco de cinta de DUB: de la primera pista de sinte que lo use */
     int32_t apos;                           /* el arpegiador: dónde va (ticks Q8) */
     uint8_t aplay;
@@ -161,6 +201,13 @@ typedef struct fg_box {
     /* cuánto tarda cada parte (unidades de fg_now) */
     uint32_t t_core0, t_core1, t_wait, t_total, t_max, t_core0_max, t_core1_max;
     uint32_t t_avg, t_n, late;
+    uint32_t t_trk[8], t_trk_max[8];        /* cada pista: lo que tarda su motor por bloque (promedio de ~64 bloques) y el máximo */
+    uint32_t t_acc[8];                      /* (lo de este bloque, que se va sumando por tramos) */
+    uint8_t on_c1;                          /* bit t: la pista t corre en el núcleo 1 (cambia solo entre bloques: core_plan) */
+    uint8_t c1_mode;                        /* el reparto: 0 por la carga medida, 1 por familia (los sintes al núcleo 1), 2 prueba (otro en cada bloque) */
+    uint8_t c1_set;
+    uint32_t t_pre0, t_pre1;                /* lo que tarda cada núcleo antes de la mezcla (promedio de ~64 bloques) */
+    uint32_t c1_blk, c1_moves;              /* el bloque del último reparto; cuántas veces cambió */
 
     /* ---------------- interfaz ---------------- */
     fbx_song_t s;
@@ -177,7 +224,7 @@ typedef struct fg_box {
     uint16_t perf, latch, perf_held;        /* FX de performance (por blanca): sonando, enganchados, apretados */
     uint16_t note_w;                        /* blancas que tocaron una nota (al soltarlas se suelta) */
     uint16_t arp_w;                         /* de esas, las que fueron al arpegiador (el fin va al mismo lado) */
-    uint32_t marp[4][4];                    /* MIDI: las notas de cada sinte que fueron al arpegiador */
+    uint32_t marp[8][4];                    /* MIDI: las notas de cada pista que fueron al arpegiador */
     uint8_t a_model[8];                     /* (audio) el motor que tiene cada pista */
     uint8_t copy_pat;                       /* COPIAR: el patrón de la pista copiada */
     fg_step_t copy_st;                      /* COPIAR: el paso copiado */
@@ -190,14 +237,24 @@ typedef struct fg_box {
     uint8_t fl_pend, fl_i, fl_src;          /* guardar, borrar o pegar una ranura tocando: se hace al parar (FBA_*) */
     uint8_t save_open;                      /* SAVE abrió las RANURAS al apretarlo: al soltarlo no regresa */
     uint8_t avisos, ubic, tip_seen;         /* GLO pág. 3: avisos 0 cortos, 1 largos, 2 fijos; la franja de INFO; el aviso de los gestos ya salió */
+    uint8_t fxmode, fxtoque;                /* FX pág. 4: TECLAS (1: en la página FX las blancas son efectos sin sostenerlo), TOQUE (1: prende y apaga) */
+    uint8_t fxfijo;                         /* FX + SEQ: las blancas son efectos donde estés, hasta SEQ o FX + SEQ otra vez */
+    uint8_t fxlive;                         /* la página FX se abrió con FX y nada la ha dejado: ahí valen las TECLAS */
+    uint8_t pad_ch, pad_note, pad_learn;    /* FX pág. 4 (del aparato): PADS MIDI (canal 1..16, 0 no), la nota del primer pad, APRENDER */
+    uint8_t metro, mvol, cuenta;            /* GLO pág. 4 (del aparato): METRÓNOMO 0 no, 1 al grabar, 2 siempre; su volumen; CUENTA de un compás */
+    uint16_t metro_sent;
     uint8_t mch, msrc;                      /* GLO pág. 3 (del aparato): CANAL 0..8 = la pista 1 en el canal 1..9, FBX_CH_SEL = el canal 16
                                              * toca la pista elegida; ENTRADA FBX_SRC_* (0 las dos) */
+    uint8_t usbmix, usb_mt;                 /* GLO pág. 5 (del aparato): AUDIO USB 0 las 8 pistas, 1 la mezcla en 1-2; usb_mt (la
+                                             * plataforma): el USB lleva 8 canales y la página existe */
     uint32_t idle_ms, rest_ms;              /* lo último que se tocó; el último golpe de la pantalla de reposo */
     int32_t batt;                           /* la batería (la plataforma: lectura del ADC, 0 = no se sabe) */
     uint32_t batt_ms, batt_low_ms;          /* el último aviso de batería; desde cuándo está baja */
     uint8_t batt_shown;                     /* el nivel del último aviso (si pasa de baja a vacía, se avisa en ese momento) */
-    uint16_t hold_k[4];                     /* SOSTENER sin ARP: las blancas que se soltaron y siguen sonando, por sinte */
+    uint16_t hold_k[8];                     /* SOSTENER sin ARP: las blancas que se soltaron y siguen sonando, por pista */
     uint8_t perf_last, pk[16][2];           /* el último efecto tocado y las perillas de cada uno (K1, K2; 64 = como siempre) */
+    uint8_t fxtr, lug;                      /* FX + negras 1–8: las pistas que reciben los efectos (0xFF todas; no se guarda);
+                                             * FX pág. 5 LUGARES: la blanca que se está eligiendo */
     uint16_t kmov[4];                       /* cuánto se acaban de mover K1..K4 (0..256): el visual lo siente */
     uint8_t home_list[16], nhome;
     int8_t copy_kind, copy_idx;             /* lo copiado (se queda hasta copiar otra cosa): 0 nada, 1 patrón, 2 paso, 3 pista */

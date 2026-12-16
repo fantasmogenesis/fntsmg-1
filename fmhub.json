@@ -1,5 +1,5 @@
 {
-  "what": "An 8-track groovebox: kick, snare, metal, perc and 4 synths, 17 own engines and SAMPLE on every track. 32-step sequencer, 16 patterns, sound and mix locks, conditions, ratchets, 16 live FX, arpeggiator, 8-channel USB audio. Every track draws its own visual. Menus in English, Spanish or Portuguese.",
+  "what": "An 8-track groovebox: 26 engines (25 of its own, synthesized in code, plus SAMPLE), any engine on any track. 32-step sequencer, 16 patterns, sound and mix locks, conditions, ratchets, arpeggiator on every track, strummed chords on DUB, ADSR envelopes, every note track in the scale. 16 live FX in time with the tempo, each with its animated icon, aimed at the tracks you pick. 8-channel USB audio or the mix, at 44.1 or 48 kHz; MIDI in and out with CC. Every track draws its own visual. Menus in English, Spanish or Portuguese.",
   "author": "fantasmogenesis",
   "kinds": [
     "groove"

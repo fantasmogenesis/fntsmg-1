@@ -15,7 +15,8 @@ static void render(int16_t *o) { static int32_t x[2 * FG_BLOCK]; for (unsigned i
 static void setup(void) { fg_box_init(&B, VMEM, 240, 240, 4, 7); B.now = 0; fg_box_tick(&B, 1); fg_box_button(&B, FB_FX, 1); fg_box_button(&B, FB_FX, 0); }
 int main(void)
 {
-    static const char *N[16] = {"REPITE 1/4", "REPITE 1/8", "STUTTER 16", "STUTTER 32", "REVERSA", "MEDIO TIEMPO", "FRENO", "GATE", "FILTRO GRAVE", "FILTRO AGUDO", "BITS", "ECO", "CONGELA", "SOLO PERC", "SIN BOMBO", "FILL"};
+    static const char *N[16] = {"REPITE 1/4", "REPITE 1/8", "REPITE 1/16 T", "REPITE 1/32", "STUTTER 16", "BITS", "GATE", "REVERB",
+                                "ECO DUB", "BANDAS", "AZAR", "BARRIDO", "SIN BAJOS", "PHASER", "SCATTER", "FILL"};
     setup(); fg_box_button(&B, FB_PLAY, 1); fg_box_button(&B, FB_PLAY, 0); render(ref);
     double e0 = 0; for (unsigned i = 0; i < NS * 2; i++) e0 += (double)ref[i] * ref[i];
     for (unsigned f = 0; f < 16; f++) {

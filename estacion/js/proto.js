@@ -71,7 +71,8 @@ export function mensaje(cmd, id, datos = []) { return Uint8Array.from([...CAB, c
 export function esNuestro(d) { return d.length >= 6 && d[0] === 0xF0 && d[1] === 0x7D && d[2] === 0x46 && d[3] === 0x47; }
 
 /* lo que trae META según su tipo, ya desempacado (el demo arma lo mismo con armarMeta) */
-export function leerMeta(tipo, b) {
+/* conMotor (rev. 10, formato 10): en el tipo 1 cada lugar trae el número de su motor antes del nombre: {motor, nombre} */
+export function leerMeta(tipo, b, conMotor = false) {
   let i = 0;
   const z = () => { const j = b.indexOf(0, i), k = j < 0 ? b.length : j, s = td.decode(b.subarray(i, k)); i = k + 1; return s; };
   const s16 = () => { const v = (b[i] | b[i + 1] << 8) << 16 >> 16; i += 2; return v; };
@@ -79,7 +80,7 @@ export function leerMeta(tipo, b) {
   if (tipo === 2) { const r = []; for (let k = 0; k < 4; k++) r.push({ nombre: z(), min: s16(), max: s16() }); return r; }
   if (tipo === 3) return z();
   const n = b[i++], r = [];
-  for (let k = 0; k < n; k++) r.push(tipo === 5 ? { lugar: b[i++], nombre: z() } : z());
+  for (let k = 0; k < n; k++) r.push(tipo === 5 ? { lugar: b[i++], nombre: z() } : tipo === 1 && conMotor ? { motor: b[i++], nombre: z() } : z());
   return r;
 }
 export function armarMeta(tipo, datos) {
@@ -87,7 +88,7 @@ export function armarMeta(tipo, datos) {
   if (tipo === 0) datos.forEach(txt);
   else if (tipo === 2) datos.forEach(d => { txt(d.nombre); s16(d.min); s16(d.max); });
   else if (tipo === 3) txt(datos);
-  else { o.push(datos.length); datos.forEach(d => { if (tipo === 5) { o.push(d.lugar); txt(d.nombre); } else txt(d); }); }
+  else { o.push(datos.length); datos.forEach(d => { if (tipo === 5) { o.push(d.lugar); txt(d.nombre); } else if (tipo === 1 && typeof d === 'object') { o.push(d.motor); txt(d.nombre); } else txt(d); }); }
   return o;
 }
 
@@ -149,7 +150,7 @@ export class Cliente {
       banco: l.u7(), trozo: l.u14(), zona: l.u21(), libre: l.u21(), idioma: l.u7(), contador: l.u14(), banderas: l.u7() };
     i.version = textoPlano(l.resto());
     i.seguro = !!(i.banderas & 1); i.tocando = !!(i.banderas & 2);
-    this.contador = i.contador; this.trozo = i.trozo || 512;
+    this.contador = i.contador; this.trozo = i.trozo || 512; this.formato = i.formato;
     return i;
   }
   escucha(que) { return this.pedir(CMD.ESCUCHA, [que], { intentos: 1, ms: 1500 }).catch(() => {}); }
@@ -158,10 +159,12 @@ export class Cliente {
     const e = new Esc().u7(tipo);
     args.forEach((a, i) => tipo === 3 && i === 4 ? e.s14(a) : e.u7(a));
     const b = (await this.pedir(CMD.META, e.b)).resto();
-    return leerMeta(tipo, b);
+    return leerMeta(tipo, b, this.formato >= 10);
   }
   /* una perilla: si la respuesta no llega, otra vez a los 300 ms (el aparato repite su respuesta si ya la hizo): girar no se traba 1 s */
   async perilla(t, pag, sub, k, v) { const l = await this.pedir(CMD.PERILLA, new Esc().u7(t).u7(pag).u7(sub).u7(k).s14(v).b, { intentos: 5, ms: 300 }); const q = l.s14(); this.contador = l.u14(); return q; }
+  /* rev. 10: ALGO por número de motor; el aparato le busca lugar y contesta el motor que quedó y su lugar (NO_CABE: la pista está llena) */
+  async algo(t, motor) { const l = await this.pedir(CMD.PERILLA, new Esc().u7(t).u7(PAG.EDIT).u7(0).u7(4).s14(motor).b, { intentos: 5, ms: 300 }); const m = l.s14(); this.contador = l.u14(); return { motor: m, lugar: l.u7() }; }
   async perillas(t, pag, sub) { const l = await this.pedir(CMD.PERILLAS, [t, pag, sub]); return [l.s14(), l.s14(), l.s14(), l.s14()]; }
   paso(p, t, s, registro) { return this.cambio(CMD.PASO, new Esc().u7(p).u7(t).u7(s).bloque(registro).b); }
   /* golpes y rotar del euclidiano y después la pista empacada */

@@ -4,8 +4,8 @@
 import { Cliente, CMD, OBJ, PAG, Lec } from './proto.js';
 import { transporteReal, TransporteDemo, detectar, sinMidi } from './midi.js';
 import { AparatoDemo } from './aparato-demo.js';
-import { unpack, registro, F, off } from './proyecto.js';
-import { meta, objetivo } from './meta.js';
+import { unpack, registro, F, off, E_N, DEFMAP, lugarDe } from './proyecto.js';
+import { meta, objetivo, motorActual, ponerMotor, esRel } from './meta.js';
 import { pref } from './almacen.js';
 
 export const E = {
@@ -52,6 +52,9 @@ async function arrancar(modo) {
     poner('error', err); return;
   }
   E.ajustes.idioma = E.info.idioma; E.tocando = E.info.tocando;
+  /* formato 10: cualquier motor en cualquier pista (ALGO por número de motor). Antes, cada pista con sus lugares; un 0.9 los recorre por lugar */
+  const fmt = E.info.formato ?? 9;
+  meta.cualquiera = fmt >= 10; meta.lugaresViejos = fmt < 9 ? 3 : 0;
   poner(modo === 'demo' ? 'demo' : 'conectado');
   escuchar();
   await releer(true);
@@ -130,9 +133,11 @@ async function nombresDelAparato() {
   const c = E.cliente;
   try {
     const p = await c.meta(0); if (p.length === 8) meta.pistas = p;
-    for (let t = 0; t < 8; t++) { const m = await c.meta(1, t); if (m.length) meta.modelos[t] = m; }
-    /* el orden de ALGO de la tabla es el de los motores nuevos (formato 9); un 0.9 los recorre por lugar */
-    if ((E.info?.formato ?? 9) < 9) meta.orden = meta.modelos.map(l => l.map((_, i) => i));
+    /* los nombres de los motores: desde el formato 10 cada lugar trae su número; antes, el lugar era el del mapa de fábrica */
+    for (let t = 0; t < 8; t++) {
+      const l = await c.meta(1, t);
+      l.forEach((x, m) => { const id = typeof x === 'object' ? x.motor : DEFMAP[t][m], n = typeof x === 'object' ? x.nombre : x; if (id < E_N && n) meta.nombres[id] = n; });
+    }
     for (let b = 0; b < 4; b++) { const s = await c.meta(5, b); if (Array.isArray(s)) meta.samples[b] = s; }
     emit('meta');
     await nombresPerillas();
@@ -141,7 +146,7 @@ async function nombresDelAparato() {
 export async function nombresPerillas() {
   if (!conProtocolo() || !E.pr) return;
   for (let t = 0; t < 8; t++) {
-    const m = E.pr.song[F.model + t], k = t + ',' + m;
+    const k = t + ',' + motorActual(E.pr, t);
     if (meta.perillasDe[k]) continue;
     const a = await E.cliente.meta(2, t, PAG.EDIT, 0), b = await E.cliente.meta(2, t, PAG.EDIT, 1);
     meta.perillasDe[k] = [...a, ...b].map(x => x.nombre);
@@ -173,6 +178,7 @@ function ultimo(clave, fn) {
 
 /* una perilla: se ve al instante y se manda; lo que el aparato deje (acotado) es lo que queda */
 export function perilla(t, pag, sub, k, v) {
+  if (pag === PAG.EDIT && k === 4) return algo(t, v);
   const g = objetivo(t, pag, sub, k, E.ajustes);
   if (!g || !E.pr) return;
   if (!g.accion) g.set(E.pr, v);
@@ -182,11 +188,33 @@ export function perilla(t, pag, sub, k, v) {
     const q = await E.cliente.perilla(t, pag, sub, k, v);
     /* solo si el aparato acotó lo que mandamos y nadie lo ha movido después: una respuesta vieja no regresa la perilla */
     if (!g.accion && q !== v && g.get(E.pr) === v) { g.set(E.pr, q); emit('perilla', t, pag, sub, k); }
-    if (pag === PAG.EDIT && k === 4) { await nombresPerillas(); emit('pista', t); }
     if (pag === PAG.EDIT && k === 1 && q !== v) emit('pista', t);   /* SAMPLE se movió al lugar con sample más cercano */
     if (g.accion) await releer();
     else if (pag === PAG.SCL && !sub && k >= 2) { clearTimeout(releerT); releerT = setTimeout(releer, 700); }
   });
+}
+/* ALGO: el motor (su número en el catálogo) a la pista t. Desde el formato 10 el aparato le busca lugar (take_slot) y la
+   app pone lo mismo con lo que contesta: el lugar y, si es nuevo, las perillas de fábrica. Con uno de antes, ALGO es el
+   lugar de la pista y solo se eligen los suyos. Devuelve si quedó (una pista llena no cambia: PISTA_LLENA) */
+export async function algo(t, id) {
+  const pr = E.pr;
+  if (!pr) return false;
+  if (!conProtocolo()) { objetivo(t, PAG.EDIT, 0, 4).set(pr, id); emit('pista', t); return motorActual(pr, t) === id; }
+  E.ultimoEnvio = performance.now();
+  let ok = false;
+  await ultimo(`p${t}.algo`, async () => {
+    try {
+      if (meta.cualquiera) { const r = await E.cliente.algo(t, id); ponerMotor(pr, t, r.lugar, r.motor); ok = r.motor === id; }
+      else {
+        const m = lugarDe(pr.song, t, id);
+        if (m < 0) throw Object.assign(new Error('FUERA'), { codigo: 'FUERA' });
+        pr.song[F.model + t] = await E.cliente.perilla(t, PAG.EDIT, 0, 4, m); ok = pr.song[F.model + t] === m;
+      }
+    } catch (err) { if (err.codigo === 'NO_CABE') throw Object.assign(new Error('PISTA_LLENA'), { codigo: 'PISTA_LLENA' }); throw err; }
+    finally { emit('pista', t); }
+    await nombresPerillas();
+  });
+  return ok;
 }
 export function idioma(v) {
   E.ajustes.idioma = v; emit('ajustes');
@@ -209,9 +237,11 @@ export function tocar(on) {
   E.tocando = on; emit('estado', true);
   if (conProtocolo()) return ultimo('play', () => E.cliente.transporte(0, on ? 1 : 0));
 }
-/* HOLD es el SOSTENER de cada sinte (ARP, perilla 4): con o sin arpegiador, las notas siguen sonando al soltar las
-   teclas hasta tocar otra; con REC se graban así sin nada extra. Vive en el proyecto, así que llega con CAMBIO bit 0. */
-export const sostenido = t => t >= 4 && !!E.pr?.song[off.arp(t, 3)];
+/* HOLD es el SOSTENER de cada motor que sostiene la nota (ARP, perilla 4), en la pista que esté: con o sin arpegiador,
+   las notas siguen sonando al soltar las teclas hasta tocar otra; con REC se graban así sin nada extra. Vive en el
+   proyecto, así que llega con CAMBIO bit 0. */
+export const puedeSostener = t => !!E.pr && esRel(t, motorActual(E.pr, t));
+export const sostenido = t => puedeSostener(t) && !!E.pr.song[off.arp(t, 3)];
 export function hold(t, on) { const r = perilla(t, PAG.ARP, 0, 3, on ? 1 : 0); emit('hold'); return r; }
 export function patron(n) {
   E.patron = n;

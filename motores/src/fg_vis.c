@@ -13,7 +13,6 @@
 static const uint8_t BAYER[16] = {7, 135, 39, 167, 199, 71, 231, 103, 55, 183, 23, 151, 247, 119, 215, 87};   /* (2b+1)·255/32 */
 static const uint8_t DIG[10][5] = {{7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
                                    {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 2, 2, 2}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}};
-static const uint16_t POW06[17] = {0, 12417, 18820, 24003, 28526, 32612, 36382, 39908, 43237, 46403, 49431, 52340, 55145, 57859, 60489, 63046, 65535};
 static const uint16_t RATIO[9] = {128, 256, 384, 512, 768, 1024, 1280, 1792, 2304};   /* FM: .5 1 1.5 2 3 4 5 7 9 */
 
 static inline int32_t mul8(int32_t a, int32_t b) { return (a * b) >> 8; }
@@ -125,7 +124,7 @@ static void number(fg_vis_t *V, unsigned n, int cx4, int cy4, int v, int s)
 static uint32_t lifeOf(const fg_vis_ent_t *e)                 /* segundos Q16 */
 {
     const uint16_t *q = e->q;
-    switch (e->t) {
+    switch (e->k) {
     case 0: return 13107u + q[2] * 205u;                      /* (bombo: de 0.2 a 1 s; antes hasta 1.5) */
     case 1: return e->m == 0 ? 16384u + q[3] * 154u : 13107u + q[3] * 230u + q[4] * 154u;
     case 2: return e->m == 0 ? 3932u + q[1] * 307u : 7864u + q[1] * 666u;
@@ -143,10 +142,10 @@ static void draw(fg_vis_t *V, const fg_vis_ent_t *e, uint32_t a16, int k8, int s
 {
     const uint16_t *q = e->q;
     const uint8_t *p = e->p;
-    int v = mul8(mul8(256 - k8, 128 + e->vq / 2), 154 + mul8(102, sc8));
+    int v = mul8(mul8(256 - k8, 128 + (int)(e->vel * 256u / 127u) / 2), 154 + mul8(102, sc8));
     if (v > 256) v = 256;
     uint32_t seed = e->seed;
-    switch (e->t) {
+    switch (e->k) {
     case 0:
         if (e->m == 0) {                                        /* onda expansiva: chica, corta y punteada (el bombo suele ser lo más fuerte) */
             int vk = mul8(v, 180);
@@ -266,7 +265,7 @@ static void draw(fg_vis_t *V, const fg_vis_ent_t *e, uint32_t a16, int k8, int s
         }
         return;
     default: {
-        int slot = e->t - 4, note = 24 + p[0] * 61 / 128;
+        int slot = e->t & 3, note = 24 + p[0] * 61 / 128;
         int cy4 = 3600 - (note - 24) * 54, cx4 = 576 + slot * 896;
         if (cy4 < 320) cy4 = 320;
         if (cy4 > 3600) cy4 = 3600;
@@ -431,6 +430,7 @@ void fg_vis_init(fg_vis_t *V, void *mem, unsigned w, unsigned h, unsigned hist, 
     fg_zero(mem, fg_vis_size(w, h, hist));
     V->w = (uint16_t)w; V->h = (uint16_t)h; V->hist_n = (uint16_t)hist; V->stride = (uint16_t)((w + 7u) / 8u);
     for (unsigned i = 0; i <= FG_VIS_D; i++) { V->xm[i] = (uint16_t)(i * w / FG_VIS_D); V->ym[i] = (uint16_t)(i * h / FG_VIS_D); }
+    V->vy0 = 0; V->vh = (uint16_t)h;
     V->buf = (uint8_t *)mem;
     V->hist = V->buf + (uint32_t)w * h / 2u;
     V->sa = V->hist + (uint32_t)hist * V->stride * h;
@@ -441,14 +441,24 @@ void fg_vis_init(fg_vis_t *V, void *mem, unsigned w, unsigned h, unsigned hist, 
     V->push_slot = V->src_slot = -1;
 }
 
-void fg_vis_hit(fg_vis_t *V, unsigned t, unsigned m, unsigned vel, const uint8_t p[8], uint32_t now_ms)
+void fg_vis_view(fg_vis_t *V, unsigned y0, unsigned h)
+{
+    if (y0 >= V->h) y0 = 0;
+    if (!h || y0 + h > V->h) h = V->h - y0;
+    if (V->vy0 == y0 && V->vh == h) return;
+    V->vy0 = (uint16_t)y0; V->vh = (uint16_t)h;
+    for (unsigned i = 0; i <= FG_VIS_D; i++) V->ym[i] = (uint16_t)(y0 + i * h / FG_VIS_D);
+    fg_zero(V->buf, (uint32_t)V->w * V->h / 2u);             /* (las estelas de antes quedarían en otro lugar) */
+}
+
+void fg_vis_hit(fg_vis_t *V, unsigned t, unsigned k, unsigned m, unsigned vel, const uint8_t p[8], uint32_t now_ms)
 {
     if (((V->mute >> t) & 1u) || (V->solo && !((V->solo >> t) & 1u))) return;
     if (V->nents >= FG_VIS_ENTS) { for (int i = 1; i < V->nents; i++) V->ents[i - 1] = V->ents[i]; V->nents--; }
     fg_vis_ent_t *e = &V->ents[V->nents++];
-    e->t = (uint8_t)t; e->m = (uint8_t)m;
+    e->t = (uint8_t)t; e->k = (uint8_t)k; e->m = (uint8_t)m;
     for (int i = 0; i < 8; i++) { e->p[i] = p[i]; e->q[i] = (uint16_t)((p[i] * 256u + 63u) / 127u); }
-    e->vq = (uint16_t)(vel * 256u / 127u);
+    e->vel = (uint8_t)(vel > 127u ? 127u : vel);
     e->seed = fg_rand(&V->rng); e->born = now_ms;
 }
 void fg_vis_level(fg_vis_t *V, unsigned t, int32_t peak)
@@ -464,11 +474,12 @@ void fg_vis_frame(fg_vis_t *V, const fg_vis_ui_t *ui)
     V->kph += dt * 6000000u;
     V->beat_ph += dt * ui->bpm * 286331u;                     /* dieciseisavos: bpm/15000 por ms */
 
-    if (perf & FGP_BRAKE) V->brk = V->brk > 786u ? V->brk - 786u : 0; else V->brk = 65536u;
-    uint32_t slow = (perf & FGP_HALF) ? V->brk >> 1 : V->brk;
-    if (!(perf & FGP_FREEZE)) {                               /* estelas: ×0.86 por cuadro, más lento con MEDIO TIEMPO / FRENO */
+    uint32_t slow = 65536u;
+    {                                                         /* estelas: ×0.86 por cuadro */
         uint32_t d8 = exp2neg((14260u * slow) >> 16) >> 8;
         d8 += ((256u - d8) * V->kmov[1] * 3u) >> 10;          /* K2: las estelas duran más mientras se mueve */
+        if (perf & FGP_DUB) d8 += (256u - d8) * 3u / 4u;      /* ECO DUB: las estelas se quedan como el eco */
+        if (perf & FGP_REVW) d8 += (256u - d8) * 7u / 8u;     /* REVERB: más todavía */
         if (d8 < 256u) {                                      /* (en 4 bits: redondeo al azar por cuadro, en promedio cae igual que en 8) */
             uint8_t lut[16];
             unsigned bias = R16(V) >> 8;
@@ -499,7 +510,8 @@ void fg_vis_frame(fg_vis_t *V, const fg_vis_ui_t *ui)
     V->gate_off = (perf & FGP_GATE) && V->beat_ph >= 0x80000000u;
     V->riser_seed = fg_rand(&V->rng) | 1u;
     if (ui->view != FG_VIEW_VIS || !V->hist_n) return;
-    unsigned N = V->hist_n, rep2 = (perf & FGP_STUT32) ? 1 : (perf & FGP_STUT16) ? 2 : (perf & FG_VIS_REP8) ? 4 : (perf & FG_VIS_REP4) ? 8 : 0;
+    /* (cuánto repite, en 1/96 de compás: 1/32 = 3, el tresillo de 1/16 = 4, 1/16 = 6, 1/8 = 12, 1/4 = 24) */
+    unsigned N = V->hist_n, rep2 = (perf & FGP_STUT32) ? 3 : (perf & FGP_STUT16T) ? 4 : (perf & (FGP_STUT16 | FGP_SCATTER)) ? 6 : (perf & FG_VIS_REP8) ? 12 : (perf & FG_VIS_REP4) ? 24 : 0;
     if (!(rep2 && V->loop_id == rep2)) {                      /* mientras repite, la historia se queda quieta */
         V->push_slot = (int16_t)V->hp;
         V->hp = (uint16_t)((V->hp + 1u) % N);
@@ -508,7 +520,7 @@ void fg_vis_frame(fg_vis_t *V, const fg_vis_ui_t *ui)
     unsigned cur = (V->hp + N - 1u) % N;
     if (rep2) {
         if (V->loop_id != rep2) {
-            unsigned fr = (rep2 * 450u + ui->bpm / 2u) / ui->bpm;
+            unsigned fr = (rep2 * 150u + ui->bpm / 2u) / ui->bpm;
             V->loop_id = (uint8_t)rep2; V->loop_n = 0;
             V->loop_fr = (uint16_t)(fr < 2 ? 2 : fr > N ? N : fr); V->loop_base = (uint16_t)cur;
         }
@@ -516,11 +528,6 @@ void fg_vis_frame(fg_vis_t *V, const fg_vis_ui_t *ui)
         if (k > V->hn - 1u) k = V->hn - 1u;
         V->src_slot = (int16_t)((V->loop_base + N - k) % N);
     } else V->loop_id = 0;
-    if (perf & FGP_REV) {
-        unsigned k = (V->loop_n++ % 60u) * 2u;
-        if (k > V->hn - 1u) k = V->hn - 1u;
-        V->src_slot = (int16_t)((cur + N - k) % N);
-    }
 }
 
 static void dither(const uint8_t *src, unsigned w, unsigned y, uint8_t *out)
@@ -557,14 +564,8 @@ void fg_vis_band(fg_vis_t *V, unsigned y0, unsigned rows, uint8_t *out)
         const uint8_t *c = V->sa + (r + 1) * W, *u = c - W, *dn = c + W;
         uint8_t *o = V->sb + r * W;
         unsigned y = y0 + r;
-        if ((perf & FGP_LP) && y >= 1 && y + 1 < H) {
-            o[0] = c[0]; o[W - 1] = c[W - 1];
-            for (unsigned x = 1; x + 1 < W; x++) o[x] = (uint8_t)(((2u * c[x] + c[x - 1] + c[x + 1] + u[x] + dn[x]) * 34u) >> 8);
-        } else fg_copy(o, c, W);
-        if (perf & FGP_HP) {
-            fg_copy(V->row, o, W);
-            for (unsigned x = 2; x < W; x++) { int d = V->row[x] - V->row[x - 2]; d = (d < 0 ? -d : d) * 5 / 2; o[x] = (uint8_t)(d > 255 ? 255 : d); }
-        }
+        (void)u; (void)dn; (void)y;
+        fg_copy(o, c, W);
     }
     if (perf & FGP_BITS) for (unsigned r = 0; r < rows; r++) {
         unsigned rb = ((y0 + r) & ~7u) - y0;
@@ -572,23 +573,16 @@ void fg_vis_band(fg_vis_t *V, unsigned y0, unsigned rows, uint8_t *out)
         const uint8_t *b = V->sb + rb * W;
         for (unsigned x = W; x-- > 0;) o[x] = b[x & ~7u];
     }
-    if (perf & FGP_THROW) {                                   /* ECO: copia corrida a la derecha */
-        unsigned dx = 16u * W / FG_VIS_D;
-        if (!dx) dx = 1;
-        for (unsigned r = 0; r < rows; r++) {
-            uint8_t *o = V->sb + r * W;
-            fg_copy(V->row, o, W);
-            for (unsigned x = dx; x < W; x++) { unsigned v = (V->row[x - dx] * 141u) >> 8; if (o[x] < v) o[x] = (uint8_t)v; }
-        }
-    }
     if (V->kmov[2] > 8u) for (unsigned r = 0; r < rows; r++) {   /* K3: se pixelea */
         unsigned bk = 1u + V->kmov[2] * 7u / 256u, rb = ((y0 + r) / bk) * bk;
         uint8_t *o = V->sb + r * W;
         const uint8_t *src = rb >= y0 ? V->sb + (rb - y0) * W : o;
         for (unsigned x = W; x-- > 0;) o[x] = src[(x / bk) * bk];
     }
-    if (V->kmov[0] > 8u) for (unsigned r = 0; r < rows; r++) {   /* K1: la imagen ondula de lado a lado */
-        int sh = (SIN((y0 + r) * 9000000u + V->kph) * (int)V->kmov[0]) >> 18;
+    if (perf & FGP_SBF) for (unsigned r = 0; r < rows; r++)   /* BANDAS: rayas */
+        if (((y0 + r) >> 2) & 1u) fg_zero(V->sb + r * W, W);
+    if (V->kmov[0] > 8u || (perf & FGP_PHASER)) for (unsigned r = 0; r < rows; r++) {   /* K1 (y el PHASER): la imagen ondula de lado a lado */
+        int sh = (SIN((y0 + r) * 9000000u + V->kph) * (int)((perf & FGP_PHASER) && V->kmov[0] < 160u ? 160u : V->kmov[0])) >> 18;
         if (!sh) continue;
         uint8_t *o = V->sb + r * W;
         fg_copy(V->row, o, W);
@@ -600,14 +594,12 @@ void fg_vis_band(fg_vis_t *V, unsigned y0, unsigned rows, uint8_t *out)
         for (unsigned x = 0; x < W; x++) { unsigned y = o[x] + (o[x] ? add : 0u); o[x] = (uint8_t)(y > 255u ? 255u : y); }
     }
     if (V->gate_off) fg_zero(V->sb, rows * W);
-    if (perf & FGP_RISER) {                                   /* SUBIDA: chispas que se juntan abajo; mismas en todas las bandas */
-        uint32_t s = V->riser_seed, n = 600u * W * H / (FG_VIS_D * FG_VIS_D);
-        for (uint32_t i = 0; i < n; i++) {
-            uint32_t r = fg_rand(&s) >> 16, k = r >> 12, f = r & 0xFFFu;
-            uint32_t pw = POW06[k] + (((uint32_t)(POW06[k < 16 ? k + 1 : 16] - POW06[k]) * f) >> 12);
-            uint32_t y = H - ((pw * H) >> 16), x = ((fg_rand(&s) >> 16) * W) >> 16, v = 102u + (((fg_rand(&s) >> 16) * 153u) >> 16);
-            if (y >= y0 && y < y0 + rows) V->sb[(y - y0) * W + x] = (uint8_t)v;
-        }
+    if (perf & FGP_LOCUT) for (unsigned r = 0; r < rows; r++) {   /* SIN BAJOS: la parte de abajo se apaga */
+        unsigned y = y0 + r, h0 = H * 3u / 5u;
+        if (y < h0) continue;
+        unsigned k = y - h0 > 8u ? 3u : 1u;
+        uint8_t *o = V->sb + r * W;
+        for (unsigned x = 0; x < W; x++) o[x] = (uint8_t)(o[x] >> k);
     }
     for (unsigned r = 0; r < rows; r++) dither(V->sb + r * W, W, y0 + r, out + r * V->stride);
 }
