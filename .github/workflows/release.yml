@@ -1,0 +1,28 @@
+# Build firmado de FNTSMG-1 (The Firmware Hub, «Built from source on GitHub»: thefirmwarehub.com/kb/#provenance).
+# Al subir un tag vX.Y, el workflow compartido zvenson/fm1-build compila desde este código en GitHub, firma el .fwsc
+# y crea el release con él. No subir ni cambiar el .fwsc a mano después: el Hub compara su SHA-256 con el firmado.
+# La versión que muestra el aparato sale de FELUCCA_VERSION en vendor/Felucca/firmware/src/felucca.c (no de --release,
+# que cambiaría la identidad a la de Felucca); la identidad FM-1_368764 la pone firmware/build.sh.
+name: release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write        # el release
+      id-token: write        # el certificado de la firma
+      attestations: write    # la atestación
+    with:
+      # Lo que Felucca necesita además de Pillow para generar fuentes e íconos: fontTools y libraqm (sin raqm las letras
+      # salen distintas, por eso se revisa antes de compilar).
+      build: >-
+        sudo apt-get update -qq && sudo apt-get install -y -qq libraqm0 &&
+        python3 -m pip install -q fonttools==4.67.0 &&
+        python3 -c "from PIL import features; assert features.check('raqm'), 'Pillow sin raqm'" &&
+        git submodule update --init --recursive &&
+        firmware/build.sh mt &&
+        mkdir -p build &&
+        cp firmware/out/fntsmg-1-8pistas.fwsc build/fntsmg-1.fwsc
+      packages: build/fntsmg-1.fwsc
